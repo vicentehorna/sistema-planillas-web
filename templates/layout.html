@@ -1565,8 +1565,9 @@
                 {% endif %}
 
                 {% set es_ngservicios = (sql_database or '')|lower == 'hm_ngservicios' %}
+                {% set es_servigen = (sql_database or '')|lower == 'hm_servigen' %}
                 {% set tareo_ng_active = request.endpoint in ('tareo_ng_importar_page', 'tareo_ng_reporte_page', 'tareo_ng_reporte_detalle_page', 'tareo_ng_asignacion_page') %}
-                {% set show_tareo_ng = es_ngservicios and (can_menu('tareo_ng_importar') or can_menu('tareo_ng_reporte') or can_menu('tareo_ng_reporte_detalle') or can_menu('tareo_ng_asignacion')) %}
+                {% set show_tareo_ng = (es_ngservicios or es_servigen) and (can_menu('tareo_ng_importar') or can_menu('tareo_ng_reporte') or can_menu('tareo_ng_reporte_detalle') or can_menu('tareo_ng_asignacion')) %}
                 {% if show_tareo_ng %}
                 <li class="sidebar-menu-parent {{ 'active' if tareo_ng_active else '' }}">
                     <a href="#submenuTareoNg"

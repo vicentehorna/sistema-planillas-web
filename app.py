@@ -1399,6 +1399,11 @@ def _es_cliente_servigen():
         return False
 
 
+def _es_cliente_tareo_ng():
+    """Tareo estilo NG: hm_ngservicios o hm_servigen (plantilla 3 hojas)."""
+    return _es_cliente_ngservicios() or _es_cliente_servigen()
+
+
 def _flag_send_email_truthy(value):
     return str(value or 'Y').strip().upper() in ('Y', '1', 'S', 'SI', 'SÍ', 'TRUE')
 
@@ -11350,17 +11355,20 @@ def tareo_asignacion_page():
 @app.route('/tareo-ng/importar')
 @login_required
 def tareo_ng_importar_page():
-    """Importar Tareo desde Excel — hm_ngservicios."""
-    if not _es_cliente_ngservicios():
+    """Importar Tareo desde Excel — hm_ngservicios / hm_servigen."""
+    if not _es_cliente_tareo_ng():
         abort(404)
-    return render_template('tareo_ng_importar.html')
+    return render_template(
+        'tareo_ng_importar.html',
+        es_tareo_servigen=_es_cliente_servigen(),
+    )
 
 
 @app.route('/tareo-ng/reporte')
 @login_required
 def tareo_ng_reporte_page():
-    """Reporte consolidado de tareos — hm_ngservicios."""
-    if not _es_cliente_ngservicios():
+    """Reporte consolidado de tareos — hm_ngservicios / hm_servigen."""
+    if not _es_cliente_tareo_ng():
         abort(404)
     return render_template('tareo_ng_reporte.html')
 
@@ -11368,8 +11376,8 @@ def tareo_ng_reporte_page():
 @app.route('/tareo-ng/reporte-detalle')
 @login_required
 def tareo_ng_reporte_detalle_page():
-    """Reporte detallado de tareos (día a día) — hm_ngservicios."""
-    if not _es_cliente_ngservicios():
+    """Reporte detallado de tareos (día a día) — hm_ngservicios / hm_servigen."""
+    if not _es_cliente_tareo_ng():
         abort(404)
     return render_template('tareo_ng_reporte_detalle.html')
 
@@ -11378,7 +11386,7 @@ def tareo_ng_reporte_detalle_page():
 @login_required
 def tareo_ng_asignacion_page():
     """Asignación de tareo NG hacia conceptos de planilla."""
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         abort(404)
     return render_template('tareo_ng_asignacion.html')
 
@@ -14468,6 +14476,477 @@ def _tareong_parse_excel(file_storage):
     return filas, meta, None
 
 
+_SERVIGEN_TAREO_CODES = frozenset({
+    'AS', 'FI', 'FJ', 'VC', 'DM', 'DO', 'FR', 'RT', 'DT', 'DU',
+    'LCG', 'LSG', 'PF', 'SP', 'LP',
+})
+
+
+def _tareong_servigen_norm_sede(value):
+    """Conserva espacios finales del Excel (join exacto con SY_ReplicationUnit)."""
+    if value is None:
+        return ''
+    return str(value).replace('\r', '').replace('\n', '')[:255]
+
+
+def _tareong_servigen_norm_fecha(value):
+    if value is None or value == '':
+        return ''
+    if hasattr(value, 'strftime'):
+        try:
+            return value.strftime('%d/%m/%Y')
+        except Exception:
+            pass
+    return str(value).strip()[:20]
+
+
+def _tareong_servigen_hour_val(value, tipotareo='A'):
+    """Normaliza celda día: códigos AS/DO… o numérico (HE / tardanza)."""
+    if value is None:
+        return ''
+    if isinstance(value, bool):
+        return ''
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and value != value:
+            return ''
+        if float(value) == int(value):
+            return str(int(value))[:4]
+        s = ('%.4f' % float(value)).rstrip('0').rstrip('.')
+        return s[:4]
+    s = str(value).strip().upper()
+    if not s:
+        return ''
+    if tipotareo == 'A':
+        if s in _SERVIGEN_TAREO_CODES:
+            return s[:4]
+        if re.fullmatch(r'\d+(\.\d+)?', s):
+            if re.fullmatch(r'\d+\.0+', s):
+                return s.split('.', 1)[0][:4]
+            return s[:4]
+        return s[:4]
+    # X / T: numérico (horas o minutos)
+    if re.fullmatch(r'\d+\.0+', s):
+        return s.split('.', 1)[0][:4]
+    return s[:4]
+
+
+def _tareong_servigen_find_header(rows_raw):
+    for i, row in enumerate(rows_raw[:40]):
+        cells = [str(c).strip().upper() if c is not None else '' for c in (row or [])]
+        if 'DNI' not in cells:
+            continue
+        if any('NOMBRE' in c or 'APELLIDO' in c for c in cells):
+            return i
+    return None
+
+
+def _tareong_servigen_parse_sheet(rows_raw, tipotareo):
+    """Parsea una hoja Servigen → lista de dicts (hour01..31 + sede)."""
+    if not rows_raw:
+        return [], {'tipotareo': tipotareo, 'total_filas': 0}
+    header_idx = _tareong_servigen_find_header(rows_raw)
+    if header_idx is None:
+        return [], {'tipotareo': tipotareo, 'total_filas': 0, 'skip': 'sin_encabezado'}
+
+    header = rows_raw[header_idx]
+    person_col = _tareong_col_index(header, ['DNI'])
+    name_col = _tareong_col_index(header, ['APELLIDOS Y NOMBRES', 'APELLIDOS Y NOMBRE', 'NOMBRE'])
+    sede_col = _tareong_col_index(header, ['SEDE'])
+    f1_col = _tareong_col_index(header, ['FCH. INICIO', 'FCH INICIO', 'FECHA INICIO'])
+    f2_col = _tareong_col_index(header, ['FCH. CESE', 'FCH CESE', 'FECHA CESE'])
+    if person_col is None:
+        return [], {'tipotareo': tipotareo, 'total_filas': 0, 'skip': 'sin_dni'}
+
+    # Servigen: los días 1..31 están en la fila de encabezado y/o en la fila superior
+    # (no usar el fallback NG que asume inicio en col 5 / AGENCIA).
+    # Preferir la fila con más días detectados (a veces el 31 solo está arriba).
+    day_cols = {}
+    best = {}
+    for look in (header_idx - 1, header_idx, header_idx - 2):
+        if look < 0 or look >= len(rows_raw):
+            continue
+        tmp = {}
+        for j, cell in enumerate(rows_raw[look] or []):
+            val = _tareong_norm_cell(cell)
+            if val.isdigit():
+                d = int(val)
+                if 1 <= d <= 31 and d not in tmp:
+                    tmp[d] = j
+        if len(tmp) > len(best):
+            best = tmp
+    if len(best) >= 28:
+        day_cols = best
+    else:
+        # Último recurso: columnas a la derecha de SEDE / FCH. CESE
+        start = None
+        for label in ('FCH. CESE', 'FCH CESE', 'SEDE'):
+            idx = _tareong_col_index(header, [label])
+            if idx is not None:
+                start = idx + 1
+                break
+        if start is None:
+            start = 6
+        day_cols = {d: start + d - 1 for d in range(1, 32)}
+
+    summary_map = {}
+    if tipotareo == 'A':
+        summary_map = {
+            'asistencias': _tareong_col_index(header, ['AS']),
+            'faltajus': _tareong_col_index(header, ['F I', 'FI']),
+            'faltainjus': _tareong_col_index(header, ['F J', 'FJ']),
+            'vacaciones': _tareong_col_index(header, ['VC']),
+            'descmedico': _tareong_col_index(header, ['DM']),
+            'retorno': _tareong_col_index(header, ['RT']),
+            'psl': _tareong_col_index(header, ['P/S/L', 'PSL']),
+            'total': _tareong_col_index(header, ['TOTAL']),
+        }
+
+    data_start = header_idx + 1
+    for offset in (1, 2):
+        idx = header_idx + offset
+        if idx < len(rows_raw):
+            row = rows_raw[idx] or []
+            nums = sum(
+                1 for c in row
+                if _tareong_norm_cell(c).isdigit() and 1 <= int(_tareong_norm_cell(c)) <= 31
+            )
+            if nums >= 28:
+                data_start = idx + 1
+                break
+
+    filas = []
+    for excel_row_num, row in enumerate(rows_raw[data_start:], start=data_start + 1):
+        if not row or person_col >= len(row):
+            continue
+        person = _tareong_norm_dni(row[person_col], 20)
+        name = _tareong_norm_text(row[name_col] if name_col is not None and name_col < len(row) else '', 255)
+        if not person and not name:
+            continue
+        if not person or not re.search(r'\d', person):
+            continue
+        sede = _tareong_servigen_norm_sede(row[sede_col] if sede_col is not None and sede_col < len(row) else '')
+        item = {
+            'excel_row': excel_row_num,
+            'name': name,
+            'person': person,
+            'sede': sede,
+            'destacamento': sede,
+            'fecha1': _tareong_servigen_norm_fecha(
+                row[f1_col] if f1_col is not None and f1_col < len(row) else ''
+            ),
+            'fecha2': _tareong_servigen_norm_fecha(
+                row[f2_col] if f2_col is not None and f2_col < len(row) else ''
+            ),
+            'tipotareo': tipotareo,
+        }
+        for d in range(1, 32):
+            key = f'{d:02d}'
+            j = day_cols.get(d)
+            val = row[j] if j is not None and j < len(row) else ''
+            item[f'hour{key}'] = _tareong_servigen_hour_val(val, tipotareo)
+        for field, col in summary_map.items():
+            if col is not None and col < len(row):
+                item[field] = _tareong_norm_cell(row[col])
+            else:
+                item[field] = ''
+        # Hojas X/T: si no hay ningún valor de día, omitir fila vacía
+        if tipotareo in ('X', 'T'):
+            if not any(item.get(f'hour{k:02d}') for k in range(1, 32)):
+                continue
+        filas.append(item)
+
+    meta = {
+        'tipotareo': tipotareo,
+        'header_row': header_idx + 1,
+        'total_filas': len(filas),
+        'dias_detectados': sorted(day_cols.keys()),
+    }
+    return filas, meta
+
+
+def _tareong_read_all_sheets(file_storage):
+    """Lee hasta las 3 primeras hojas de un Excel (.xlsx/.xls)."""
+    data = file_storage.read()
+    filename = str(file_storage.filename or '').lower()
+    if filename.endswith('.xls') and not filename.endswith('.xlsx'):
+        try:
+            import xlrd
+        except ImportError:
+            return None, 'Falta xlrd para leer archivos .xls.'
+        try:
+            book = xlrd.open_workbook(file_contents=data)
+            sheets = []
+            for i in range(min(3, book.nsheets)):
+                sheet = book.sheet_by_index(i)
+                rows = [[sheet.cell_value(r, c) for c in range(sheet.ncols)] for r in range(sheet.nrows)]
+                sheets.append({'name': sheet.name, 'rows': rows})
+            return sheets, None
+        except Exception as exc:
+            return None, f'No se pudo leer el Excel (.xls): {exc}'
+    try:
+        from openpyxl import load_workbook
+    except ImportError:
+        return None, 'Falta openpyxl para leer Excel.'
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        if not wb.sheetnames:
+            return None, 'El archivo no tiene hojas.'
+        sheets = []
+        for name in wb.sheetnames[:3]:
+            ws = wb[name]
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            sheets.append({'name': name, 'rows': rows})
+        wb.close()
+        return sheets, None
+    except Exception as exc:
+        return None, f'No se pudo leer el Excel: {exc}'
+
+
+def _tareong_parse_excel_servigen(file_storage):
+    """
+    Plantilla Servigen: 3 primeras hojas = Asistencia (A), Sobretiempo (X), Tardanzas (T).
+    """
+    sheets, err = _tareong_read_all_sheets(file_storage)
+    if err:
+        return None, None, err
+    if not sheets:
+        return None, None, 'El archivo no tiene hojas.'
+
+    tipos = ['A', 'X', 'T']
+    all_filas = []
+    metas = []
+    for idx, tipotareo in enumerate(tipos):
+        if idx >= len(sheets):
+            metas.append({'tipotareo': tipotareo, 'total_filas': 0, 'hoja': None})
+            continue
+        filas, meta = _tareong_servigen_parse_sheet(sheets[idx]['rows'], tipotareo)
+        meta['hoja'] = sheets[idx]['name']
+        metas.append(meta)
+        all_filas.extend(filas)
+
+    asistencia = [f for f in all_filas if f.get('tipotareo') == 'A']
+    if not asistencia:
+        return None, None, (
+            'La hoja de Asistencia (1.ª pestaña) no tiene filas de trabajadores con DNI.'
+        )
+
+    meta = {
+        'modo': 'servigen',
+        'hojas': metas,
+        'total_filas': len(all_filas),
+        'total_asistencia': len(asistencia),
+        'total_sobretiempo': sum(1 for f in all_filas if f.get('tipotareo') == 'X'),
+        'total_tardanzas': sum(1 for f in all_filas if f.get('tipotareo') == 'T'),
+    }
+    return all_filas, meta, None
+
+
+def _tareong_servigen_insert_rows(cursor, filas):
+    keys = _tareong_dia_keys()
+    hour_cols = ', '.join(f'hour{k}' for k in keys)
+    sql_ins = (
+        f"INSERT INTO PR_TAREONG (person, name, sede, fecha1, fecha2, {hour_cols}, "
+        f"asistencias, faltajus, faltainjus, vacaciones, descmedico, retorno, PSL, Total, "
+        f"tipoplanilla, Result, Message) "
+        f"VALUES ({', '.join(['?'] * (5 + 31 + 8 + 3))})"
+    )
+    batch = []
+    for f in filas:
+        vals = [
+            f.get('person') or '',
+            f.get('name') or '',
+            f.get('sede') or '',
+            f.get('fecha1') or '',
+            f.get('fecha2') or '',
+        ]
+        vals.extend(f.get(f'hour{k}', '') or '' for k in keys)
+        vals.extend([
+            f.get('asistencias') or '',
+            f.get('faltajus') or '',
+            f.get('faltainjus') or '',
+            f.get('vacaciones') or '',
+            f.get('descmedico') or '',
+            f.get('retorno') or '',
+            f.get('psl') or '',
+            f.get('total') or '',
+            f.get('tipotareo') or 'A',
+            '',
+            '',
+        ])
+        batch.append(tuple(vals))
+    if batch:
+        cursor.fast_executemany = True
+        cursor.executemany(sql_ins, batch)
+    return len(batch)
+
+
+def _tareong_servigen_fetch_rows(cursor, tipotareo='A', busqueda=None, solo_errores=False):
+    sql = """
+        SELECT Fila AS fila, name, person, sede,
+               fecha1, fecha2,
+               hour01, hour02, hour03, hour04, hour05, hour06, hour07, hour08,
+               hour09, hour10, hour11, hour12, hour13, hour14, hour15, hour16,
+               hour17, hour18, hour19, hour20, hour21, hour22, hour23, hour24,
+               hour25, hour26, hour27, hour28, hour29, hour30, hour31,
+               asistencias, faltajus, faltainjus, vacaciones, descmedico,
+               retorno, PSL AS psl, Total AS total,
+               tipoplanilla, Result AS result, Message AS message
+        FROM PR_TAREONG (NOLOCK)
+        WHERE ISNULL(tipoplanilla, 'A') = ?
+    """
+    params = [tipotareo]
+    if solo_errores:
+        sql += " AND UPPER(ISNULL(Result, '')) = 'KO'"
+    if busqueda:
+        sql += " AND (name LIKE ? OR person LIKE ? OR sede LIKE ?)"
+        like = f'%{busqueda.strip()}%'
+        params.extend([like, like, like])
+    sql += ' ORDER BY Fila'
+    cursor.execute(sql, params)
+    rows = _dicts_first_nonempty_resultset(cursor)
+    out = []
+    for r in rows:
+        item = {
+            'fila': _jsonable_value(r.get('fila')),
+            'name': _jsonable_value(r.get('name')),
+            'person': _jsonable_value(r.get('person')),
+            'sede': _jsonable_value(r.get('sede')),
+            'destacamento': _jsonable_value(r.get('sede')),
+            'fecha1': _jsonable_value(r.get('fecha1')),
+            'fecha2': _jsonable_value(r.get('fecha2')),
+            'asistencias': _jsonable_value(r.get('asistencias')),
+            'faltajus': _jsonable_value(r.get('faltajus')),
+            'faltainjus': _jsonable_value(r.get('faltainjus')),
+            'vacaciones': _jsonable_value(r.get('vacaciones')),
+            'descmedico': _jsonable_value(r.get('descmedico')),
+            'retorno': _jsonable_value(r.get('retorno')),
+            'psl': _jsonable_value(r.get('psl')),
+            'total': _jsonable_value(r.get('total')),
+            'tipotareo': _jsonable_value(r.get('tipoplanilla') or tipotareo),
+            'result': _jsonable_value(r.get('result')),
+            'message': _jsonable_value(r.get('message')),
+            # Compat UI NG
+            'extras': '',
+            'faltas': _jsonable_value(r.get('faltajus')),
+            'suspension': '',
+            'lcg': '',
+            'lsg': '',
+            'lpp': '',
+            'feriado': '',
+            'descansos': '',
+            'adicionales': '',
+            'observaciones': '',
+        }
+        for key in _tareong_dia_keys():
+            item[f'hour{key}'] = _jsonable_value(r.get(f'hour{key}'))
+        out.append(item)
+    return out
+
+
+def _tareong_servigen_count_by_tipo(cursor):
+    cursor.execute("""
+        SELECT ISNULL(tipoplanilla, 'A') AS tipo, COUNT(*) AS c
+        FROM PR_TAREONG (NOLOCK)
+        GROUP BY ISNULL(tipoplanilla, 'A')
+    """)
+    rows = _dicts_first_nonempty_resultset(cursor)
+    out = {'A': 0, 'X': 0, 'T': 0}
+    for r in rows:
+        t = str(r.get('tipo') or 'A').strip().upper()[:1] or 'A'
+        out[t] = int(r.get('c') or 0)
+    return out
+
+
+def _tareong_servigen_fetch_tipo_dicts(cursor, tipotareo):
+    """Lee filas de un tipo como dicts listos para re-insertar."""
+    keys = _tareong_dia_keys()
+    cursor.execute(
+        f"""
+        SELECT person, name, sede, fecha1, fecha2, {', '.join('hour'+k for k in keys)},
+               asistencias, faltajus, faltainjus, vacaciones, descmedico, retorno,
+               PSL AS psl, Total AS total, tipoplanilla
+        FROM PR_TAREONG (NOLOCK)
+        WHERE ISNULL(tipoplanilla, 'A') = ?
+        ORDER BY Fila
+        """,
+        (tipotareo,),
+    )
+    rows = _dicts_first_nonempty_resultset(cursor)
+    filas = []
+    for r in rows:
+        item = {
+            'person': str(r.get('person') or '').strip(),
+            'name': str(r.get('name') or '').strip(),
+            'sede': r.get('sede') if r.get('sede') is not None else '',
+            'fecha1': str(r.get('fecha1') or ''),
+            'fecha2': str(r.get('fecha2') or ''),
+            'asistencias': str(r.get('asistencias') or ''),
+            'faltajus': str(r.get('faltajus') or ''),
+            'faltainjus': str(r.get('faltainjus') or ''),
+            'vacaciones': str(r.get('vacaciones') or ''),
+            'descmedico': str(r.get('descmedico') or ''),
+            'retorno': str(r.get('retorno') or ''),
+            'psl': str(r.get('psl') or ''),
+            'total': str(r.get('total') or ''),
+            'tipotareo': tipotareo,
+        }
+        for k in keys:
+            v = r.get(f'hour{k}')
+            item[f'hour{k}'] = '' if v is None else str(v).strip()
+        filas.append(item)
+    return filas
+
+
+def _tareong_servigen_procesar(cursor, period, cia):
+    """Procesa A → X → T en un solo flujo contra SP_PR_CargaTareoMasivoNG."""
+    counts = _tareong_servigen_count_by_tipo(cursor)
+    if counts.get('A', 0) <= 0:
+        raise ValueError('No hay filas de Asistencia (A) para procesar.')
+
+    filas_a = _tareong_servigen_fetch_tipo_dicts(cursor, 'A')
+    filas_x = _tareong_servigen_fetch_tipo_dicts(cursor, 'X') if counts.get('X', 0) else []
+    filas_t = _tareong_servigen_fetch_tipo_dicts(cursor, 'T') if counts.get('T', 0) else []
+
+    # Solo A en PR_TAREONG
+    cursor.execute("DELETE FROM PR_TAREONG WHERE ISNULL(tipoplanilla, 'A') <> 'A'")
+    cursor.execute(
+        "EXEC SP_PR_CargaTareoMasivoNG @period=?, @cia=?, @tareo=?",
+        (period, cia, 'A'),
+    )
+    _drain_pyodbc_cursor(cursor)
+
+    if filas_x:
+        cursor.execute("DELETE FROM PR_TAREONG")
+        _tareong_servigen_insert_rows(cursor, filas_x)
+        cursor.execute("UPDATE PR_TAREONG SET Result='OK', Message=''")
+        cursor.execute(
+            "EXEC SP_PR_CargaTareoMasivoNG @period=?, @cia=?, @tareo=?",
+            (period, cia, 'X'),
+        )
+        _drain_pyodbc_cursor(cursor)
+
+    if filas_t:
+        cursor.execute("DELETE FROM PR_TAREONG")
+        _tareong_servigen_insert_rows(cursor, filas_t)
+        cursor.execute("UPDATE PR_TAREONG SET Result='OK', Message=''")
+        cursor.execute(
+            "EXEC SP_PR_CargaTareoMasivoNG @period=?, @cia=?, @tareo=?",
+            (period, cia, 'T'),
+        )
+        _drain_pyodbc_cursor(cursor)
+
+    # Restaurar las 3 hojas en temporal para consulta post-proceso
+    cursor.execute("DELETE FROM PR_TAREONG")
+    _tareong_servigen_insert_rows(cursor, filas_a + filas_x + filas_t)
+    cursor.execute("UPDATE PR_TAREONG SET Result='OK', Message='PROCESADO'")
+
+    return {
+        'asistencia': len(filas_a),
+        'sobretiempo': len(filas_x),
+        'tardanzas': len(filas_t),
+    }
+
+
 def _tareong_row_from_db(r):
     item = {
         'fila': _jsonable_value(r.get('fila')),
@@ -14546,7 +15025,7 @@ def _tareong_count_ko(cursor):
 @app.route('/api/tareo-ng/importar/listado', methods=['POST'])
 @login_required
 def api_tareo_ng_importar_listado():
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     body = request.get_json(silent=True) or {}
     busqueda = str(body.get('busqueda') or body.get('q') or '').strip() or None
@@ -14555,13 +15034,28 @@ def api_tareo_ng_importar_listado():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        rows = _tareong_fetch_listado(cursor, busqueda=busqueda, solo_errores=solo_errores)
-        ko = _tareong_count_ko(cursor)
+        modo = 'servigen' if _es_cliente_servigen() else 'ng'
+        if modo == 'servigen':
+            rows = _tareong_servigen_fetch_rows(
+                cursor, tipotareo='A', busqueda=busqueda, solo_errores=solo_errores
+            )
+            counts = _tareong_servigen_count_by_tipo(cursor)
+            cursor.execute(
+                "SELECT COUNT(*) FROM PR_TAREONG (NOLOCK) "
+                "WHERE ISNULL(tipoplanilla,'A')='A' AND UPPER(ISNULL(Result,''))='KO'"
+            )
+            ko = int((cursor.fetchone() or [0])[0] or 0)
+        else:
+            rows = _tareong_fetch_listado(cursor, busqueda=busqueda, solo_errores=solo_errores)
+            counts = None
+            ko = _tareong_count_ko(cursor)
         dias = _tareong_fetch_dias(cursor)
         return jsonify({
+            "modo": modo,
             "rows": rows,
             "total": len(rows),
             "total_ko": ko,
+            "counts": counts,
             "dias": dias,
             "puede_procesar": len(rows) > 0 and ko == 0,
         })
@@ -14579,7 +15073,7 @@ def api_tareo_ng_importar_listado():
 @app.route('/api/tareo-ng/importar/cargar-excel', methods=['POST'])
 @login_required
 def api_tareo_ng_importar_cargar_excel():
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     cia = str(request.form.get('cia') or request.form.get('company') or session.get('company') or '').strip()
     period = _tareong_period_yyyymm(request.form.get('period') or request.form.get('prperiod'))
@@ -14593,7 +15087,11 @@ def api_tareo_ng_importar_cargar_excel():
     if not file_storage or not file_storage.filename:
         return jsonify({"error": "Seleccione un archivo Excel."}), 400
 
-    filas, meta, err = _tareong_parse_excel(file_storage)
+    modo = 'servigen' if _es_cliente_servigen() else 'ng'
+    if modo == 'servigen':
+        filas, meta, err = _tareong_parse_excel_servigen(file_storage)
+    else:
+        filas, meta, err = _tareong_parse_excel(file_storage)
     if err:
         return jsonify({"error": err}), 400
 
@@ -14603,6 +15101,31 @@ def api_tareo_ng_importar_cargar_excel():
         cursor = conn.cursor()
         cursor.execute("DELETE FROM xx_fechas")
         cursor.execute("DELETE FROM PR_TAREONG")
+
+        if modo == 'servigen':
+            _tareong_servigen_insert_rows(cursor, filas)
+            cursor.execute("EXEC sp_pr_cargafechas @period=?", (period,))
+            conn.commit()
+            rows = _tareong_servigen_fetch_rows(cursor, tipotareo='A')
+            counts = _tareong_servigen_count_by_tipo(cursor)
+            dias = _tareong_fetch_dias(cursor)
+            msg = (
+                f"Importadas 3 hojas: Asistencia={counts.get('A', 0)}, "
+                f"Sobretiempo={counts.get('X', 0)}, Tardanzas={counts.get('T', 0)}. "
+                f"Valide antes de procesar."
+            )
+            return jsonify({
+                "ok": True,
+                "modo": modo,
+                "meta": meta,
+                "total": len(rows),
+                "total_ko": 0,
+                "counts": counts,
+                "rows": rows,
+                "dias": dias,
+                "puede_procesar": False,
+                "mensaje": msg,
+            })
 
         keys = _tareong_dia_keys()
         hour_cols = ', '.join(f'hour{k}' for k in keys)
@@ -14642,6 +15165,7 @@ def api_tareo_ng_importar_cargar_excel():
         dias = _tareong_fetch_dias(cursor)
         return jsonify({
             "ok": True,
+            "modo": modo,
             "meta": meta,
             "total": len(rows),
             "total_ko": 0,
@@ -14669,7 +15193,7 @@ def api_tareo_ng_importar_cargar_excel():
 @app.route('/api/tareo-ng/importar/validar', methods=['POST'])
 @login_required
 def api_tareo_ng_importar_validar():
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     body = request.get_json(silent=True) or {}
     period = _tareong_period_yyyymm(body.get('period') or body.get('prperiod'))
@@ -14679,18 +15203,32 @@ def api_tareo_ng_importar_validar():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
+        modo = 'servigen' if _es_cliente_servigen() else 'ng'
         cursor.execute("SELECT COUNT(*) FROM PR_TAREONG (NOLOCK)")
         if int((cursor.fetchone() or [0])[0]) == 0:
             return jsonify({"error": "No hay datos importados. Cargue un archivo Excel primero."}), 400
         cursor.execute("EXEC SP_PR_CargaTareoMasivoNG_validate @period=?", (period,))
         conn.commit()
-        rows = _tareong_fetch_listado(cursor)
-        ko = _tareong_count_ko(cursor)
+        if modo == 'servigen':
+            rows = _tareong_servigen_fetch_rows(cursor, tipotareo='A')
+            cursor.execute(
+                "SELECT COUNT(*) FROM PR_TAREONG (NOLOCK) "
+                "WHERE ISNULL(tipoplanilla,'A')='A' AND UPPER(ISNULL(Result,''))='KO'"
+            )
+            ko = int((cursor.fetchone() or [0])[0] or 0)
+            # También marcar KO en X/T si DNI/sede inválidos (validate ya recorre toda la tabla)
+            counts = _tareong_servigen_count_by_tipo(cursor)
+        else:
+            rows = _tareong_fetch_listado(cursor)
+            ko = _tareong_count_ko(cursor)
+            counts = None
         dias = _tareong_fetch_dias(cursor)
         return jsonify({
             "ok": ko == 0,
+            "modo": modo,
             "total": len(rows),
             "total_ko": ko,
+            "counts": counts,
             "rows": rows,
             "dias": dias,
             "puede_procesar": len(rows) > 0 and ko == 0,
@@ -14719,7 +15257,7 @@ def api_tareo_ng_importar_validar():
 @app.route('/api/tareo-ng/importar/procesar', methods=['POST'])
 @login_required
 def api_tareo_ng_importar_procesar():
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or body.get('company') or session.get('company') or '').strip()
@@ -14733,10 +15271,54 @@ def api_tareo_ng_importar_procesar():
         conn = get_db_connection()
         cursor = conn.cursor()
         _set_cursor_timeout_payroll(cursor)
+        modo = 'servigen' if _es_cliente_servigen() else 'ng'
         cursor.execute("SELECT COUNT(*) FROM PR_TAREONG (NOLOCK)")
         total = int((cursor.fetchone() or [0])[0])
         if total == 0:
             return jsonify({"error": "No hay datos importados."}), 400
+
+        if modo == 'servigen':
+            cursor.execute(
+                "SELECT COUNT(*) FROM PR_TAREONG (NOLOCK) "
+                "WHERE UPPER(ISNULL(Result,''))='KO'"
+            )
+            ko = int((cursor.fetchone() or [0])[0] or 0)
+            if ko > 0:
+                return jsonify({
+                    "error": f"No se puede procesar: hay {ko} fila(s) con Result = KO. Corrija y valide de nuevo.",
+                    "total_ko": ko,
+                }), 400
+            resumen = _tareong_servigen_procesar(cursor, period, cia)
+            conn.commit()
+            personas_reg = 0
+            try:
+                cursor.execute(
+                    """
+                    SELECT COUNT(DISTINCT Person)
+                    FROM PR_REGISTERHOUR WITH (NOLOCK)
+                    WHERE LTRIM(RTRIM(Company)) = ?
+                      AND CONVERT(varchar(6), RegisterDate, 112) = ?
+                    """,
+                    (cia, period),
+                )
+                personas_reg = int((cursor.fetchone() or [0])[0] or 0)
+            except Exception:
+                logging.exception("tareo_servigen conteo registerhour post-proceso")
+            return jsonify({
+                "ok": True,
+                "modo": modo,
+                "mensaje": (
+                    f"Proceso concluido (A→X→T). "
+                    f"Asistencia={resumen['asistencia']}, "
+                    f"Sobretiempo={resumen['sobretiempo']}, "
+                    f"Tardanzas={resumen['tardanzas']} → "
+                    f"{personas_reg} trabajador(es) en PR_REGISTERHOUR para {period}."
+                ),
+                "total_filas": total,
+                "personas_registradas": personas_reg,
+                "resumen": resumen,
+            })
+
         ko = _tareong_count_ko(cursor)
         if ko > 0:
             return jsonify({
@@ -14750,7 +15332,6 @@ def api_tareo_ng_importar_procesar():
         _drain_pyodbc_cursor(cursor)
         conn.commit()
 
-        # Cuántos trabajadores quedaron en PR_REGISTERHOUR para el periodo.
         personas_reg = 0
         try:
             cursor.execute(
@@ -14768,6 +15349,7 @@ def api_tareo_ng_importar_procesar():
 
         return jsonify({
             "ok": True,
+            "modo": modo,
             "mensaje": (
                 f"Proceso concluido. {total} fila(s) de importación → "
                 f"{personas_reg} trabajador(es) en PR_REGISTERHOUR para {period}."
@@ -14790,10 +15372,11 @@ def api_tareo_ng_importar_procesar():
             except Exception:
                 pass
 
+
 @app.route('/api/tareo-ng/importar/borrar', methods=['POST'])
 @login_required
 def api_tareo_ng_importar_borrar():
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     conn = None
     try:
@@ -14908,7 +15491,7 @@ def _tareong_reporte_fetch_rows(
 @login_required
 def api_tareo_ng_reporte():
     """sp_pr_reportetareo_consolidado — reporte consolidado NG."""
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or body.get('company') or session.get('company') or '').strip()
@@ -14958,7 +15541,7 @@ def api_tareo_ng_reporte():
 @app.route('/api/tareo-ng/reporte/excel')
 @login_required
 def api_tareo_ng_reporte_excel():
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     cia = str(request.args.get('cia') or request.args.get('company') or session.get('company') or '').strip()
     payrolltype = str(request.args.get('payrolltype') or '').strip()
@@ -15180,7 +15763,7 @@ def _tareong_reporte_detalle_filter_params(payrolltype, person, repunit):
 @login_required
 def api_tareo_ng_reporte_detalle():
     """sp_pr_reportetareos_detalle_web — detalle día a día (PB9 sp_pr_reportetareos)."""
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or body.get('company') or session.get('company') or '').strip()
@@ -15229,7 +15812,7 @@ def api_tareo_ng_reporte_detalle():
 @app.route('/api/tareo-ng/reporte-detalle/excel')
 @login_required
 def api_tareo_ng_reporte_detalle_excel():
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     cia = str(request.args.get('cia') or request.args.get('company') or session.get('company') or '').strip()
     payrolltype = str(request.args.get('payrolltype') or '').strip()
@@ -15355,7 +15938,7 @@ def api_tareo_ng_reporte_detalle_excel():
 @login_required
 def api_tareo_ng_reporte_detalle_borrar():
     """Borra de PR_REGISTERHOUR los tareos que coinciden con el filtro del reporte."""
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or body.get('company') or session.get('company') or '').strip()
@@ -15554,7 +16137,7 @@ def api_tareo_reporte_detalle():
 @login_required
 def api_tareo_ng_asignacion_procesar():
     """sp_pr_interfazplanillas (hm_ngservicios)."""
-    if not _es_cliente_ngservicios():
+    if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or body.get('company') or session.get('company') or '').strip()

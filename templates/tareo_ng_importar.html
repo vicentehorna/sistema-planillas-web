@@ -71,7 +71,11 @@
     <div class="card-body py-3">
         <div class="mb-2">
             <h5 class="mb-0">Importar Tareo</h5>
+            {% if es_tareo_servigen %}
+            <div class="small text-muted">Servigen: carga las 3 primeras hojas (Asistencia, Sobretiempo, Tardanzas) y procesa A→X→T hacia PR_REGISTERHOUR. Sede = SY_ReplicationUnit.</div>
+            {% else %}
             <div class="small text-muted">Cargue la plantilla Excel, valide y procese hacia PR_REGISTERHOUR.</div>
+            {% endif %}
         </div>
 
         <div class="row g-2 align-items-end">
@@ -142,9 +146,11 @@ document.addEventListener('DOMContentLoaded', async function () {
     const tbody = document.getElementById('tbodyTareo');
     const msg = document.getElementById('msgPanel');
     const sessionCia = {{ (session.get('company') or '')|tojson }};
+    const esServigen = {{ (es_tareo_servigen or false)|tojson }};
 
     let dias = [];
     let puedeProcesar = false;
+    let ultimoCounts = null;
 
     function esc(v) {
         return String(v == null ? '' : v)
@@ -182,6 +188,17 @@ document.addEventListener('DOMContentLoaded', async function () {
             const label = meta && meta.label ? meta.label : k;
             return `<th class="day-col" title="Día ${k}">${esc(label)}</th>`;
         }).join('');
+        if (esServigen) {
+            thead.innerHTML = `<tr>
+                <th class="sticky-col sticky-name">Nombre</th>
+                <th class="sticky-col sticky-dni">DNI</th>
+                <th class="sticky-col sticky-agencia">Sede</th>
+                ${dayHeaders}
+                <th>AS</th><th>FI</th><th>FJ</th><th>VC</th><th>DM</th><th>RT</th><th>P/S/L</th><th>Total</th>
+                <th>Resultado</th><th>Mensaje</th>
+            </tr>`;
+            return;
+        }
         thead.innerHTML = `<tr>
             <th class="sticky-col sticky-name">Nombre</th>
             <th class="sticky-col sticky-dni">DNI</th>
@@ -202,6 +219,19 @@ document.addEventListener('DOMContentLoaded', async function () {
         tbody.innerHTML = rows.map((r) => {
             const ko = String(r.result || '').toUpperCase() === 'KO';
             const days = keys.map(k => `<td class="day-col">${esc(r['hour' + k] || '')}</td>`).join('');
+            const sede = r.sede || r.destacamento || '';
+            if (esServigen) {
+                return `<tr class="${ko ? 'row-ko' : ''}">
+                    <td class="sticky-col sticky-name">${esc(r.name)}</td>
+                    <td class="sticky-col sticky-dni">${esc(r.person)}</td>
+                    <td class="sticky-col sticky-agencia">${esc(sede)}</td>
+                    ${days}
+                    <td>${esc(r.asistencias)}</td><td>${esc(r.faltajus)}</td><td>${esc(r.faltainjus)}</td>
+                    <td>${esc(r.vacaciones)}</td><td>${esc(r.descmedico)}</td><td>${esc(r.retorno)}</td>
+                    <td>${esc(r.psl)}</td><td>${esc(r.total)}</td>
+                    <td>${esc(r.result)}</td><td>${esc(r.message)}</td>
+                </tr>`;
+            }
             return `<tr class="${ko ? 'row-ko' : ''}">
                 <td class="sticky-col sticky-name">${esc(r.name)}</td>
                 <td class="sticky-col sticky-dni">${esc(r.person)}</td>
@@ -215,6 +245,11 @@ document.addEventListener('DOMContentLoaded', async function () {
                 <td>${esc(r.result)}</td><td>${esc(r.message)}</td>
             </tr>`;
         }).join('');
+    }
+
+    function textoCounts(counts) {
+        if (!counts) return '';
+        return ` | A=${counts.A || 0} X=${counts.X || 0} T=${counts.T || 0}`;
     }
 
     async function poblarSelect(url, selectEl, keep) {
@@ -250,11 +285,12 @@ document.addEventListener('DOMContentLoaded', async function () {
             });
             const data = await leerJson(res);
             dias = data.dias || [];
+            ultimoCounts = data.counts || null;
             renderHead();
             renderBody(data.rows || []);
             actualizarProcesar(data.puede_procesar);
             const ko = data.total_ko || 0;
-            setMsg(`${data.total || 0} registro(s)${ko ? ' — ' + ko + ' con error (KO)' : ''}.`);
+            setMsg(`${data.total || 0} registro(s) asistencia${textoCounts(ultimoCounts)}${ko ? ' — ' + ko + ' con error (KO)' : ''}.`);
         } catch (e) {
             setMsg(e.message, true);
             toastErr(e.message);
@@ -294,6 +330,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             const res = await fetch('/api/tareo-ng/importar/cargar-excel', { method: 'POST', body: fd });
             const data = await leerJson(res);
             dias = data.dias || [];
+            ultimoCounts = data.counts || null;
             renderHead();
             renderBody(data.rows || []);
             actualizarProcesar(false);
@@ -318,10 +355,11 @@ document.addEventListener('DOMContentLoaded', async function () {
             });
             const data = await leerJson(res);
             dias = data.dias || dias;
+            ultimoCounts = data.counts || ultimoCounts;
             renderHead();
             renderBody(data.rows || []);
             actualizarProcesar(data.puede_procesar);
-            setMsg(data.mensaje || 'Validación completada.');
+            setMsg((data.mensaje || 'Validación completada.') + textoCounts(ultimoCounts));
             if (data.ok) toastOk(data.mensaje);
             else toastErr(data.mensaje);
         } catch (e) {
@@ -339,8 +377,11 @@ document.addEventListener('DOMContentLoaded', async function () {
             toastErr('Seleccione empresa y periodo.');
             return;
         }
-        if (!confirm('¿Procesar el tareo e importar a PR_REGISTERHOUR?')) return;
-        setMsg('Procesando...');
+        const confirmMsg = esServigen
+            ? '¿Procesar las 3 hojas (Asistencia → Sobretiempo → Tardanzas) hacia PR_REGISTERHOUR?'
+            : '¿Procesar el tareo e importar a PR_REGISTERHOUR?';
+        if (!confirm(confirmMsg)) return;
+        setMsg(esServigen ? 'Procesando A→X→T...' : 'Procesando...');
         btnProcesar.disabled = true;
         try {
             const res = await fetch('/api/tareo-ng/importar/procesar', {

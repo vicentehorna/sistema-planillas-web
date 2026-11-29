@@ -14897,8 +14897,47 @@ def _tareong_servigen_fetch_tipo_dicts(cursor, tipotareo):
     return filas
 
 
+def _tareong_servigen_fix_registerhour_cc(cursor, period, cia):
+    """
+    El SP legacy de Servigen toma CostCenter de SY_ReplicationUnit (suele venir NULL
+    en sedes MEF). Los reportes hacen INNER JOIN a AC_CostCenter, así que completamos
+    desde PR_Employee. Solo afecta hm_servigen / periodo-compañía indicados.
+    """
+    period = _tareong_period_yyyymm(period)
+    cia = str(cia or '').strip()
+    if not period or not cia:
+        return 0
+    cursor.execute(
+        """
+        UPDATE rh
+        SET rh.CostCenter = e.CostCenter,
+            rh.code = CASE
+                WHEN NULLIF(LTRIM(RTRIM(ISNULL(rh.code, ''))), '') IS NOT NULL THEN rh.code
+                ELSE cc.Abbrev
+            END,
+            rh.RegisterType = LTRIM(RTRIM(rh.RegisterType))
+        FROM PR_REGISTERHOUR rh
+        INNER JOIN PR_Employee e
+            ON e.Person = rh.Person
+           AND e.Company = rh.Company
+        LEFT JOIN AC_CostCenter cc
+            ON cc.CostCenter = e.CostCenter
+           AND cc.Company = e.Company
+        WHERE LTRIM(RTRIM(rh.Company)) = ?
+          AND CONVERT(varchar(6), rh.RegisterDate, 112) = ?
+          AND (
+                rh.CostCenter IS NULL
+             OR LTRIM(RTRIM(rh.CostCenter)) = ''
+             OR rh.RegisterType LIKE '% '
+          )
+        """,
+        (cia, period),
+    )
+    return int(cursor.rowcount or 0)
+
+
 def _tareong_servigen_procesar(cursor, period, cia):
-    """Procesa A → X → T en un solo flujo contra SP_PR_CargaTareoMasivoNG."""
+    """Procesa A → X → T en un solo flujo contra SP_PR_CargaTareoMasivoNG (Servigen)."""
     counts = _tareong_servigen_count_by_tipo(cursor)
     if counts.get('A', 0) <= 0:
         raise ValueError('No hay filas de Asistencia (A) para procesar.')
@@ -14914,6 +14953,7 @@ def _tareong_servigen_procesar(cursor, period, cia):
         (period, cia, 'A'),
     )
     _drain_pyodbc_cursor(cursor)
+    _tareong_servigen_fix_registerhour_cc(cursor, period, cia)
 
     if filas_x:
         cursor.execute("DELETE FROM PR_TAREONG")
@@ -14934,6 +14974,9 @@ def _tareong_servigen_procesar(cursor, period, cia):
             (period, cia, 'T'),
         )
         _drain_pyodbc_cursor(cursor)
+
+    # Asegura CC/trim también si X/T insertaran filas nuevas en el futuro
+    _tareong_servigen_fix_registerhour_cc(cursor, period, cia)
 
     # Restaurar las 3 hojas en temporal para consulta post-proceso
     cursor.execute("DELETE FROM PR_TAREONG")

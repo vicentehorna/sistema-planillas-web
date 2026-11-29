@@ -16179,7 +16179,7 @@ def api_tareo_reporte_detalle():
 @app.route('/api/tareo-ng/asignacion/procesar', methods=['POST'])
 @login_required
 def api_tareo_ng_asignacion_procesar():
-    """sp_pr_interfazplanillas (hm_ngservicios)."""
+    """Asignación tareo → conceptos (+ DM en Servigen)."""
     if not _es_cliente_tareo_ng():
         return jsonify({"error": "Módulo Tareo NG no disponible en esta base."}), 404
     body = request.get_json(silent=True) or {}
@@ -16196,6 +16196,8 @@ def api_tareo_ng_asignacion_procesar():
     else:
         repunit_all = 'N' if raw_repunit else 'Y'
     repunit = raw_repunit
+    cesados = str(body.get('cesados') or 'T').strip().upper()[:1] or 'T'
+    xlastuser = str(session.get('username') or session.get('user') or 'WEB').strip()[:20] or 'WEB'
 
     if not cia:
         return jsonify({"error": "Seleccione una compañía."}), 400
@@ -16207,6 +16209,8 @@ def api_tareo_ng_asignacion_procesar():
         person_all = 'Y'
     if repunit_all not in ('Y', 'N'):
         repunit_all = 'Y'
+    if cesados not in ('T', 'Y', 'N'):
+        cesados = 'T'
     if person_all == 'N' and not person:
         return jsonify({"error": "Indique la persona a procesar."}), 400
     if repunit_all == 'N' and not repunit:
@@ -16219,19 +16223,31 @@ def api_tareo_ng_asignacion_procesar():
         conn = get_db_connection()
         cursor = conn.cursor()
 
-        # Fallback: usa wrapper optimizado si existe; si no, SP legado.
-        try:
+        if _es_cliente_servigen():
+            # Servigen: conceptos (PR_AccountType) + descansos médicos (PR_EmployeeMedicalRest)
             cursor.execute(
-                "EXEC sp_pr_interfazplanillas_ng_web "
-                "@cia=?, @period=?, @payrolltype=?, @person_all=?, @person=?, @repunit_all=?, @repunit=?",
-                (cia, prperiod, payrolltype, person_all, person or '', repunit_all, repunit or ''),
+                "EXEC sp_pr_asignar_tareo_periodo_web "
+                "@cia=?, @period=?, @payrolltype=?, @person_all=?, @person=?, "
+                "@repunit_all=?, @repunit=?, @cesados=?, @xlastuser=?",
+                (
+                    cia, prperiod, payrolltype, person_all, person or '',
+                    repunit_all, repunit or '', cesados, xlastuser,
+                ),
             )
-        except Exception:
-            cursor.execute(
-                "EXEC sp_pr_interfazplanillas "
-                "@cia=?, @period=?, @payrolltype=?, @person_all=?, @person=?, @repunit_all=?, @repunit=?",
-                (cia, prperiod, payrolltype, person_all, person or '', repunit_all, repunit or ''),
-            )
+        else:
+            # NG: wrapper optimizado; fallback SP legado (solo conceptos)
+            try:
+                cursor.execute(
+                    "EXEC sp_pr_interfazplanillas_ng_web "
+                    "@cia=?, @period=?, @payrolltype=?, @person_all=?, @person=?, @repunit_all=?, @repunit=?",
+                    (cia, prperiod, payrolltype, person_all, person or '', repunit_all, repunit or ''),
+                )
+            except Exception:
+                cursor.execute(
+                    "EXEC sp_pr_interfazplanillas "
+                    "@cia=?, @period=?, @payrolltype=?, @person_all=?, @person=?, @repunit_all=?, @repunit=?",
+                    (cia, prperiod, payrolltype, person_all, person or '', repunit_all, repunit or ''),
+                )
 
         rows = _dicts_first_nonempty_resultset(cursor)
         try:
@@ -16244,7 +16260,12 @@ def api_tareo_ng_asignacion_procesar():
             "ok": int(row.get('ok') or 1),
             "personas": int(row.get('personas') or 0),
             "conceptos": int(row.get('conceptos') or 0),
-            "mensaje": _jsonable_value(row.get('mensaje')) or "Proceso completado.",
+            "eventos": int(row.get('eventos') or 0),
+            "mensaje": _jsonable_value(row.get('mensaje')) or (
+                "Asignación de tareo procesada (conceptos + descansos médicos)."
+                if _es_cliente_servigen()
+                else "Proceso completado."
+            ),
         })
     except Exception as e:
         logging.exception("api_tareo_ng_asignacion_procesar")

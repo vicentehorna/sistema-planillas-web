@@ -22775,6 +22775,196 @@ def api_configuraciones_guardar():
                 pass
 
 
+_MAPPING2_CFG_CAMPOS = (
+    'loanconceptfinmes',
+    'loanconceptvacaciones',
+    'loanconceptutilidades',
+    'loanconceptgratificacion',
+    'absencesdaysconcept',
+    'mrcompanydaysconcept',
+    'mrallowancedaysnotaxconcept',
+    'mrallowancedaystaxconcept',
+    'mrbenefitsdaystaxconcept',
+    'mrbenefitsdaysnotaxconcept',
+    'mrvacationdaystaxconcept',
+    'mrvacationdaysnotaxconcept',
+)
+
+
+def _mapping2_cfg_payload_from_row(row):
+    """Normaliza fila Mapping2 / body a dict de conceptos (vacío → None)."""
+    out = {}
+    for key in _MAPPING2_CFG_CAMPOS:
+        raw = ''
+        if isinstance(row, dict):
+            raw = row.get(key)
+            if raw is None:
+                raw = row.get(key.lower()) or row.get(key.upper())
+        out[key] = str(raw or '').strip() or None
+    return out
+
+
+def _mapping2_concept_destino_por_formulacode(cursor, cia_origen, concept_origen, cia_dest):
+    """
+    Traduce Concept de cia origen → Concept destino por FormulaCode.
+    Vacío en origen ⇒ None (limpiar destino). Sin FormulaCode / sin match ⇒ error.
+    """
+    concept_origen = str(concept_origen or '').strip()
+    if not concept_origen:
+        return None, None
+    cursor.execute(
+        """
+        SELECT TOP 1 LTRIM(RTRIM(ISNULL(FormulaCode, '')))
+        FROM PR_Concept (NOLOCK)
+        WHERE Company = ? AND Concept = ?
+        """,
+        (cia_origen, concept_origen),
+    )
+    row = cursor.fetchone()
+    formulacode = str(row[0] or '').strip() if row else ''
+    if not formulacode:
+        return None, f'Concepto origen sin FormulaCode ({concept_origen}).'
+    cursor.execute(
+        """
+        SELECT TOP 1 Concept
+        FROM PR_Concept (NOLOCK)
+        WHERE Company = ? AND FormulaCode = ?
+        ORDER BY Concept
+        """,
+        (cia_dest, formulacode),
+    )
+    row2 = cursor.fetchone()
+    if not row2 or not row2[0]:
+        return None, f'No existe FormulaCode {formulacode} en {cia_dest}.'
+    return str(row2[0]).strip(), None
+
+
+@app.route('/api/configuraciones/replicar-cias', methods=['POST'])
+@login_required
+def api_configuraciones_replicar_cias():
+    """
+    Replica PR_Mapping2 (préstamos + ausencias) de una compañía a las demás activas.
+    Traduce cada Concept por FormulaCode en el destino.
+    """
+    if not _es_cliente_configuraciones_mapping2():
+        return jsonify({"error": "Configuraciones no está disponible en esta base."}), 403
+    body = request.get_json(silent=True) or {}
+    cia_origen = str(body.get('company') or body.get('cia') or '').strip()
+    if not cia_origen:
+        return jsonify({"error": "Seleccione una empresa origen."}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # Preferir valores enviados (recién guardados); si no, leer Mapping2 origen.
+        payload_origen = _mapping2_cfg_payload_from_row(body)
+        if not any(payload_origen.values()):
+            cursor.execute(
+                "EXEC sp_pr_obtenerconfiguracion_mapping2_web @company=?",
+                (cia_origen,),
+            )
+            rows = _dicts_first_nonempty_resultset(cursor)
+            _drain_pyodbc_cursor(cursor)
+            if not rows:
+                return jsonify({"error": "La empresa origen no existe."}), 404
+            payload_origen = _mapping2_cfg_payload_from_row(rows[0])
+
+        destinos = _concepto_destinos_activos(cursor, cia_origen)
+        actualizados = []
+        errores = []
+        xlastuser = _xlastuser_id()
+
+        for dest in destinos:
+            try:
+                mapped = {}
+                faltantes = []
+                for key in _MAPPING2_CFG_CAMPOS:
+                    dest_concept, err = _mapping2_concept_destino_por_formulacode(
+                        cursor, cia_origen, payload_origen.get(key), dest
+                    )
+                    if err:
+                        faltantes.append(err)
+                    mapped[key] = dest_concept
+                if faltantes:
+                    errores.append({
+                        "company": dest,
+                        "error": '; '.join(faltantes[:4])
+                        + (f' (+{len(faltantes) - 4} más)' if len(faltantes) > 4 else ''),
+                    })
+                    continue
+
+                cursor.execute(
+                    "EXEC sp_pr_guardarconfiguracion_mapping2_web "
+                    "@company=?, @loanconceptfinmes=?, @loanconceptvacaciones=?, "
+                    "@loanconceptutilidades=?, @loanconceptgratificacion=?, "
+                    "@absencesdaysconcept=?, @mrcompanydaysconcept=?, "
+                    "@mrallowancedaysnotaxconcept=?, @mrallowancedaystaxconcept=?, "
+                    "@mrbenefitsdaystaxconcept=?, @mrbenefitsdaysnotaxconcept=?, "
+                    "@mrvacationdaystaxconcept=?, @mrvacationdaysnotaxconcept=?, "
+                    "@xlastuser=?",
+                    (
+                        dest,
+                        mapped['loanconceptfinmes'],
+                        mapped['loanconceptvacaciones'],
+                        mapped['loanconceptutilidades'],
+                        mapped['loanconceptgratificacion'],
+                        mapped['absencesdaysconcept'],
+                        mapped['mrcompanydaysconcept'],
+                        mapped['mrallowancedaysnotaxconcept'],
+                        mapped['mrallowancedaystaxconcept'],
+                        mapped['mrbenefitsdaystaxconcept'],
+                        mapped['mrbenefitsdaysnotaxconcept'],
+                        mapped['mrvacationdaystaxconcept'],
+                        mapped['mrvacationdaysnotaxconcept'],
+                        xlastuser,
+                    ),
+                )
+                _dicts_first_nonempty_resultset(cursor)
+                _drain_pyodbc_cursor(cursor)
+                actualizados.append(dest)
+            except Exception as ex:
+                errores.append({"company": dest, "error": _sp_error_message(ex)})
+
+        conn.commit()
+
+        partes = []
+        if actualizados:
+            partes.append(f'Replicado en {len(actualizados)} empresa(s).')
+        if errores:
+            det_err = '; '.join(
+                f"{e.get('company')}: {e.get('error')}" for e in errores[:5]
+            )
+            if len(errores) > 5:
+                det_err += f" (+{len(errores) - 5} más)"
+            partes.append(f"{len(errores)} con observaciones: {det_err}.")
+        if not partes:
+            partes.append('No hay otras empresas activas.')
+
+        return jsonify({
+            "ok": True,
+            "cia_origen": cia_origen,
+            "actualizados": actualizados,
+            "errores": errores,
+            "mensaje": ' '.join(partes),
+        })
+    except Exception as e:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        logging.exception("api_configuraciones_replicar_cias")
+        return jsonify({"error": _sp_error_message(e)}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 @app.route('/api/empresas/obtener', methods=['POST'])
 @login_required
 def api_empresas_obtener():

@@ -201,6 +201,26 @@
         border-radius: 0.5rem;
         background: #fafbfc;
     }
+    .cfg-overlay-cias {
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
+        background: rgba(255, 255, 255, 0.72);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+    }
+    .cfg-overlay-cias-card {
+        background: #fff;
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        border-radius: 0.75rem;
+        box-shadow: 0 0.75rem 2rem rgba(15, 23, 42, 0.12);
+        padding: 1.1rem 1.25rem;
+        min-width: 18rem;
+        max-width: 28rem;
+        text-align: center;
+    }
     @media (max-width: 991.98px) {
         .cfg-page { height: auto; max-height: none; overflow: visible; }
         .cfg-layout { flex-direction: column; overflow: visible; }
@@ -272,6 +292,10 @@
                 <span class="cfg-dw-title-text" id="tituloEdicionCfg">Configuración</span>
                 <div id="msgGuardadoCfg" class="cfg-msg-guardado d-none" role="status" aria-live="polite"></div>
                 <div class="cfg-titlebar-actions">
+                    <button type="button" class="btn btn-outline-light btn-sm" id="btnReplicarCfg" disabled
+                            title="Replica esta configuración Mapping2 a las demás empresas activas">
+                        <i class="bi bi-files"></i> Replicar
+                    </button>
                     <button type="button" class="btn btn-success btn-sm cfg-btn-guardar" id="btnGuardarCfg" title="Ctrl+S">
                         <i class="bi bi-save"></i> Guardar
                     </button>
@@ -397,6 +421,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const URL_LISTADO = {{ url_for('api_empresas_listado') | tojson }};
     const URL_OBTENER = {{ url_for('api_configuraciones_obtener') | tojson }};
     const URL_GUARDAR = {{ url_for('api_configuraciones_guardar') | tojson }};
+    const URL_REPLICAR = {{ url_for('api_configuraciones_replicar_cias') | tojson }};
     const URL_CONCEPTOS = {{ url_for('api_conceptos') | tojson }};
 
     const tbody = document.getElementById('tbodyCfgEmpresas');
@@ -404,9 +429,12 @@ document.addEventListener('DOMContentLoaded', function () {
     const placeholder = document.getElementById('placeholderCfg');
     const panel = document.getElementById('panelEdicionCfg');
     const msgGuardado = document.getElementById('msgGuardadoCfg');
+    const btnGuardarCfg = document.getElementById('btnGuardarCfg');
+    const btnReplicarCfg = document.getElementById('btnReplicarCfg');
     let empresasCache = [];
     let seleccionada = null;
     let msgTimer = null;
+    let overlayCiasEl = null;
     const conceptosCache = {};
 
     function escHtml(s) {
@@ -426,6 +454,130 @@ document.addEventListener('DOMContentLoaded', function () {
     function hmExito(mensaje) {
         if (window.HmUi) HmUi.exito(mensaje);
         else alert(mensaje);
+    }
+    async function hmConfirmar(opciones) {
+        if (window.HmUi) return HmUi.confirmar(opciones);
+        const msg = (opciones && (opciones.mensaje || opciones.message)) || '¿Continuar?';
+        return confirm(msg);
+    }
+
+    function actualizarBtnReplicarCfg() {
+        if (!btnReplicarCfg) return;
+        const company = document.getElementById('hidCompanyCfg').value.trim();
+        const panelOk = panel && !panel.classList.contains('d-none');
+        btnReplicarCfg.disabled = !(panelOk && !!company);
+    }
+
+    function mostrarEsperaCias(mensaje) {
+        if (!overlayCiasEl) {
+            overlayCiasEl = document.createElement('div');
+            overlayCiasEl.className = 'cfg-overlay-cias';
+            overlayCiasEl.innerHTML = (
+                '<div class="cfg-overlay-cias-card" role="status" aria-live="polite">' +
+                '<div class="spinner-border text-primary mb-2" role="status" aria-hidden="true"></div>' +
+                '<div class="fw-semibold" data-role="texto">Procesando…</div>' +
+                '<div class="text-muted small mt-1">Puede tardar varios minutos si hay muchas empresas.</div>' +
+                '</div>'
+            );
+            document.body.appendChild(overlayCiasEl);
+        }
+        const txt = overlayCiasEl.querySelector('[data-role="texto"]');
+        if (txt) txt.textContent = mensaje || 'Actualizando en las demás empresas…';
+        overlayCiasEl.classList.remove('d-none');
+        if (btnGuardarCfg) btnGuardarCfg.disabled = true;
+        if (btnReplicarCfg) btnReplicarCfg.disabled = true;
+    }
+
+    function ocultarEsperaCias() {
+        if (overlayCiasEl) overlayCiasEl.classList.add('d-none');
+        if (btnGuardarCfg) btnGuardarCfg.disabled = false;
+        actualizarBtnReplicarCfg();
+    }
+
+    function mostrarResultadoOperacionCias(data, fallback) {
+        const mensaje = (data && data.mensaje) || fallback || 'Operación completada.';
+        const errores = (data && data.errores) || [];
+        const actualizados = (data && data.actualizados) || [];
+        if (errores.length || !actualizados.length) {
+            mostrarMensaje(mensaje, 'warning');
+            if (errores.length) {
+                hmAdvertencia(
+                    mensaje + '\n' + errores.slice(0, 5).map((e) => `• ${e.company}: ${e.error}`).join('\n')
+                );
+            } else {
+                hmAdvertencia(mensaje);
+            }
+            return;
+        }
+        mostrarMensaje(mensaje, 'success');
+        hmExito(mensaje);
+    }
+
+    function payloadCfgFormulario() {
+        return {
+            company: document.getElementById('hidCompanyCfg').value.trim(),
+            loanconceptfinmes: document.getElementById('cboLoanFinMes').value.trim(),
+            loanconceptvacaciones: document.getElementById('cboLoanVacaciones').value.trim(),
+            loanconceptutilidades: document.getElementById('cboLoanUtilidades').value.trim(),
+            loanconceptgratificacion: document.getElementById('cboLoanGratificacion').value.trim(),
+            absencesdaysconcept: document.getElementById('cboAbsencesDays').value.trim(),
+            mrcompanydaysconcept: document.getElementById('cboMrCompanyDays').value.trim(),
+            mrallowancedaysnotaxconcept: document.getElementById('cboMrAllowanceNoTax').value.trim(),
+            mrallowancedaystaxconcept: document.getElementById('cboMrAllowanceTax').value.trim(),
+            mrbenefitsdaystaxconcept: document.getElementById('cboMrBenefitsTax').value.trim(),
+            mrbenefitsdaysnotaxconcept: document.getElementById('cboMrBenefitsNoTax').value.trim(),
+            mrvacationdaystaxconcept: document.getElementById('cboMrVacationTax').value.trim(),
+            mrvacationdaysnotaxconcept: document.getElementById('cboMrVacationNoTax').value.trim(),
+        };
+    }
+
+    async function replicarConfiguracionEnCias(payload) {
+        const cia = String((payload && payload.company) || '').trim();
+        mostrarEsperaCias(`Replicando configuración Mapping2 de ${cia} en las demás empresas…`);
+        try {
+            const res = await fetch(URL_REPLICAR, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload || { company: cia }),
+            });
+            const data = await leerJson(res);
+            mostrarResultadoOperacionCias(data, 'Replicación completada.');
+            return data;
+        } finally {
+            ocultarEsperaCias();
+        }
+    }
+
+    async function replicarConfiguracionSeleccionada() {
+        const payload = payloadCfgFormulario();
+        if (!payload.company) {
+            hmAdvertencia('Seleccione una empresa.');
+            return;
+        }
+        const etiqueta = (seleccionada && seleccionada.description)
+            ? `${payload.company} — ${seleccionada.description}`
+            : payload.company;
+        const ok = await hmConfirmar({
+            titulo: 'Replicar configuración',
+            mensaje: `¿Desea replicar esta configuración Mapping2 (${etiqueta}) en las demás empresas?`,
+            textoOk: 'Sí, replicar',
+        });
+        if (!ok) return;
+
+        if (btnReplicarCfg) {
+            btnReplicarCfg.disabled = true;
+            btnReplicarCfg.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        }
+        try {
+            await replicarConfiguracionEnCias(payload);
+        } catch (err) {
+            hmError(err.message || 'No se pudo replicar la configuración.');
+        } finally {
+            if (btnReplicarCfg) {
+                btnReplicarCfg.innerHTML = '<i class="bi bi-files"></i> Replicar';
+                actualizarBtnReplicarCfg();
+            }
+        }
     }
 
     async function leerJson(res) {
@@ -549,6 +701,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function mostrarPanel(visible) {
         placeholder.classList.toggle('d-none', visible);
         panel.classList.toggle('d-none', !visible);
+        actualizarBtnReplicarCfg();
     }
 
     async function seleccionarEmpresa(row) {
@@ -596,8 +749,8 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     async function guardarCfg() {
-        const company = document.getElementById('hidCompanyCfg').value.trim();
-        if (!company) {
+        const payload = payloadCfgFormulario();
+        if (!payload.company) {
             hmAdvertencia('Seleccione una empresa.');
             return;
         }
@@ -605,27 +758,29 @@ document.addEventListener('DOMContentLoaded', function () {
             const res = await fetch(URL_GUARDAR, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    company,
-                    loanconceptfinmes: document.getElementById('cboLoanFinMes').value.trim(),
-                    loanconceptvacaciones: document.getElementById('cboLoanVacaciones').value.trim(),
-                    loanconceptutilidades: document.getElementById('cboLoanUtilidades').value.trim(),
-                    loanconceptgratificacion: document.getElementById('cboLoanGratificacion').value.trim(),
-                    absencesdaysconcept: document.getElementById('cboAbsencesDays').value.trim(),
-                    mrcompanydaysconcept: document.getElementById('cboMrCompanyDays').value.trim(),
-                    mrallowancedaysnotaxconcept: document.getElementById('cboMrAllowanceNoTax').value.trim(),
-                    mrallowancedaystaxconcept: document.getElementById('cboMrAllowanceTax').value.trim(),
-                    mrbenefitsdaystaxconcept: document.getElementById('cboMrBenefitsTax').value.trim(),
-                    mrbenefitsdaysnotaxconcept: document.getElementById('cboMrBenefitsNoTax').value.trim(),
-                    mrvacationdaystaxconcept: document.getElementById('cboMrVacationTax').value.trim(),
-                    mrvacationdaysnotaxconcept: document.getElementById('cboMrVacationNoTax').value.trim(),
-                }),
+                body: JSON.stringify(payload),
             });
             const data = await leerJson(res);
             mostrarMensaje(data.mensaje || 'Configuración guardada correctamente.');
             hmExito(data.mensaje || 'Configuración guardada correctamente.');
-            const row = empresasCache.find((x) => x.company === company);
+            const row = empresasCache.find((x) => x.company === payload.company);
             if (row) await seleccionarEmpresa(row);
+
+            const etiqueta = (seleccionada && seleccionada.description)
+                ? `${payload.company} — ${seleccionada.description}`
+                : payload.company;
+            const replicar = await hmConfirmar({
+                titulo: 'Replicar configuración',
+                mensaje: `¿Desea replicar esta configuración Mapping2 (${etiqueta}) en las demás empresas?`,
+                textoOk: 'Sí, replicar',
+            });
+            if (replicar) {
+                try {
+                    await replicarConfiguracionEnCias(payload);
+                } catch (err) {
+                    hmError(err.message || 'No se pudo replicar la configuración.');
+                }
+            }
         } catch (err) {
             hmError(err.message || 'No se pudo guardar.');
         }
@@ -636,7 +791,8 @@ document.addEventListener('DOMContentLoaded', function () {
         await cargarListado();
     });
     document.getElementById('cboFiltroEstadoCfg').addEventListener('change', cargarListado);
-    document.getElementById('btnGuardarCfg').addEventListener('click', guardarCfg);
+    if (btnGuardarCfg) btnGuardarCfg.addEventListener('click', guardarCfg);
+    if (btnReplicarCfg) btnReplicarCfg.addEventListener('click', replicarConfiguracionSeleccionada);
     document.addEventListener('keydown', function (e) {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
             if (!panel.classList.contains('d-none')) {
@@ -646,6 +802,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
+    actualizarBtnReplicarCfg();
     cargarListado();
 });
 </script>

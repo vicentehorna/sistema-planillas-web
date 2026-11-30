@@ -10705,7 +10705,10 @@ def reporte_envio_boletas_page():
 @app.route('/procesar_planilla')
 @login_required
 def procesar_planilla_page():
-    return render_template('procesar_planilla.html')
+    return render_template(
+        'procesar_planilla.html',
+        es_filtro_centro_costo=_es_cliente_servigen(),
+    )
 
 
 @app.route('/procesar_planilla_masivo')
@@ -40763,7 +40766,7 @@ def _detalle_error_calculo(msg, cia, payrolltype, processtype, period, person, d
 @app.route('/api/procesar-planilla/trabajadores-calculo', methods=['POST'])
 @login_required
 def api_procesar_planilla_trabajadores():
-    """sp_pr_calcularplanillas_web @cia, @payrolltype, @processtype, @period, @cesados, @repunit, @accountprofile."""
+    """sp_pr_calcularplanillas_web @cia, @payrolltype, @processtype, @period, @cesados, @repunit, @accountprofile, @costcenter."""
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or '').strip()
     payrolltype = str(body.get('payrolltype') or '').strip()
@@ -40784,17 +40787,34 @@ def api_procesar_planilla_trabajadores():
         accountprofile = ''
     if len(accountprofile) > 20:
         accountprofile = accountprofile[:20]
+    costcenter = str(body.get('costcenter') or body.get('centrocosto') or '0').strip()
+    if not costcenter or costcenter in ('*', 'TODOS'):
+        costcenter = '0'
+    if len(costcenter) > 20:
+        costcenter = costcenter[:20]
     if not cia or not payrolltype or not processtype or not period:
         return jsonify({"error": "Faltan compañía, tipo de planilla, proceso o periodo."}), 400
     conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute(
-            "EXEC sp_pr_calcularplanillas_web "
-            "@cia=?, @payrolltype=?, @processtype=?, @period=?, @cesados=?, @repunit=?, @accountprofile=?",
-            (cia, payrolltype, processtype, period, cesados, repunit, accountprofile or None),
-        )
+        # @costcenter es opcional en SPs antiguos; en hm_servigen sí se filtra.
+        if _es_cliente_servigen() or costcenter not in ('', '0'):
+            cursor.execute(
+                "EXEC sp_pr_calcularplanillas_web "
+                "@cia=?, @payrolltype=?, @processtype=?, @period=?, @cesados=?, @repunit=?, "
+                "@accountprofile=?, @costcenter=?",
+                (
+                    cia, payrolltype, processtype, period, cesados, repunit,
+                    accountprofile or None, costcenter,
+                ),
+            )
+        else:
+            cursor.execute(
+                "EXEC sp_pr_calcularplanillas_web "
+                "@cia=?, @payrolltype=?, @processtype=?, @period=?, @cesados=?, @repunit=?, @accountprofile=?",
+                (cia, payrolltype, processtype, period, cesados, repunit, accountprofile or None),
+            )
         rows = _dicts_first_nonempty_resultset(cursor)
         trabajadores = [
             {

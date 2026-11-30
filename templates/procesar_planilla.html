@@ -224,6 +224,14 @@
                     <option value="0">Todas</option>
                 </select>
             </div>
+            {% if es_filtro_centro_costo %}
+            <div class="col-12 col-sm-6 col-md-4 col-lg-2">
+                <label for="cboCentroCosto" class="form-label small fw-bold text-muted">Centro de costo</label>
+                <select id="cboCentroCosto" class="form-select form-select-sm" disabled>
+                    <option value="0" selected>Todos</option>
+                </select>
+            </div>
+            {% endif %}
             <div class="col-12 col-md-6 col-lg-3">
                 <label for="txtBuscarTrabajador" class="form-label small fw-bold text-muted">Localizar trabajador</label>
                 <input type="text" id="txtBuscarTrabajador" class="form-control form-control-sm" placeholder="Apellido o código..." autocomplete="off" spellcheck="false">
@@ -413,6 +421,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     const URL_ELIMINAR_CALCULO = {{ url_for('api_procesar_planilla_eliminar_calculo') | tojson }};
     const URL_RESUMEN_CALCULO = {{ url_for('api_procesar_planilla_resumen_calculo') | tojson }};
     const URL_LOG_CALCULO = {{ url_for('reporte_log_calculo_post') | tojson }};
+    const ES_FILTRO_CENTRO_COSTO = {{ (es_filtro_centro_costo | default(false)) | tojson }};
 
     const DEFAULT_CIA = 'BGT';
     const cboCia = document.getElementById('cboCompania');
@@ -420,6 +429,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     const cboProc = document.getElementById('cboProcesoCalculo');
     const cboCesados = document.getElementById('cboCesados');
     const cboUnidad = document.getElementById('cboUnidad');
+    const cboCentroCosto = document.getElementById('cboCentroCosto');
     const cboAccountProfile = document.getElementById('cboAccountProfile');
     const txtTipoCambio = document.getElementById('txtTipoCambio');
     const txtBuscarTrabajador = document.getElementById('txtBuscarTrabajador');
@@ -1017,6 +1027,45 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
     }
 
+    async function cargarCentrosCosto(preferido) {
+        if (!ES_FILTRO_CENTRO_COSTO || !cboCentroCosto) return;
+        const prev = preferido != null
+            ? String(preferido).trim() || '0'
+            : String(cboCentroCosto.value || '0').trim() || '0';
+        const cia = cboCia ? String(cboCia.value || '').trim() : '';
+        cboCentroCosto.innerHTML = '';
+        const optAll = document.createElement('option');
+        optAll.value = '0';
+        optAll.textContent = 'Todos';
+        cboCentroCosto.appendChild(optAll);
+        if (!cia) {
+            cboCentroCosto.value = '0';
+            cboCentroCosto.disabled = true;
+            return;
+        }
+        cboCentroCosto.disabled = true;
+        try {
+            const res = await fetch(`/api/selectores/costcenter?cia=${encodeURIComponent(cia)}`);
+            const data = await res.json();
+            (Array.isArray(data) ? data : []).forEach((item) => {
+                const id = item.id != null ? String(item.id).trim() : '';
+                if (!id || id === '0') return;
+                const opt = document.createElement('option');
+                opt.value = id;
+                opt.textContent = item.text != null ? String(item.text) : id;
+                cboCentroCosto.appendChild(opt);
+            });
+            cboCentroCosto.disabled = false;
+            cboCentroCosto.value = Array.from(cboCentroCosto.options).some(
+                (o) => String(o.value).trim() === prev
+            ) ? prev : '0';
+        } catch (e) {
+            console.error(e);
+            cboCentroCosto.disabled = false;
+            cboCentroCosto.value = '0';
+        }
+    }
+
     async function cargarPerfilesContables(preferido) {
         if (!cboAccountProfile) return;
         const prev = preferido != null
@@ -1181,6 +1230,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         limpiarTablaTrabajadores();
         const cia = cboCia.value.trim();
         cargarPerfilesContables();
+        cargarCentrosCosto();
         if (!cia) {
             resetSelect(cboPt);
             aplicarReglaCesadosPorProceso();
@@ -1240,6 +1290,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         const cesados = String(cboCesados.value || 'T').trim().toUpperCase();
         const repunit = String(cboUnidad.value || '0').trim() || '0';
         const accountprofile = String(cboAccountProfile?.value || '').trim();
+        const costcenter = ES_FILTRO_CENTRO_COSTO
+            ? (String(cboCentroCosto?.value || '0').trim() || '0')
+            : '0';
         if (!cia || !payrolltype || !processtype || !period) {
             alert('Seleccione compañía, tipo de planilla, proceso y periodo (válido) antes de listar.');
             return;
@@ -1252,7 +1305,9 @@ document.addEventListener('DOMContentLoaded', async function () {
             const res = await fetch(URL_TRABAJADORES, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cia, payrolltype, processtype, period, cesados, repunit, accountprofile })
+                body: JSON.stringify({
+                    cia, payrolltype, processtype, period, cesados, repunit, accountprofile, costcenter
+                })
             });
             const data = await res.json();
             if (!res.ok) {
@@ -1820,6 +1875,12 @@ document.addEventListener('DOMContentLoaded', async function () {
         limpiarTablaTrabajadores();
     });
 
+    if (cboCentroCosto) {
+        cboCentroCosto.addEventListener('change', function () {
+            limpiarTablaTrabajadores();
+        });
+    }
+
     if (cboAccountProfile) {
         cboAccountProfile.addEventListener('change', function () {
             limpiarTablaTrabajadores();
@@ -1833,6 +1894,9 @@ document.addEventListener('DOMContentLoaded', async function () {
     }
 
     cargarUnidades();
+    if (ES_FILTRO_CENTRO_COSTO) {
+        cargarCentrosCosto();
+    }
     await poblarSelect('/api/selectores/companias?filtro_usuario=1', cboCia);
     limpiarValorComboSiObsoleto(cboCia);
     if (!String(cboCia.value || '').trim()) {

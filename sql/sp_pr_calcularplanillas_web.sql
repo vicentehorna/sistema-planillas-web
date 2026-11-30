@@ -6,6 +6,7 @@
     @cesados: T = activos + cesados del mes del periodo, Y = solo cesados del mes, N = sin fecha de cese.
     @repunit: '0' = todas las unidades; otro valor filtra SY_Person.ReplicationUnit.
     @accountprofile: '' o '0' = todos; otro valor filtra PR_Employee.AccountProfile.
+    @costcenter: '0' = todos; otro valor filtra PR_Employee.CostCenter.
 
     Solo incluye trabajadores con fecha de ingreso/reingreso <= ultimo dia del mes del periodo.
     Los cesados de meses anteriores al periodo no se listan (p. ej. cese en mayo no aparece en junio).
@@ -23,7 +24,8 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_pr_calcularplanillas_web]
     @period         VARCHAR(10),
     @cesados        CHAR(1),
     @repunit        VARCHAR(20),
-    @accountprofile VARCHAR(20) = NULL
+    @accountprofile VARCHAR(20) = NULL,
+    @costcenter     VARCHAR(20) = '0'
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -37,6 +39,8 @@ BEGIN
     IF RTRIM(ISNULL(@repunit, '')) = '' SET @repunit = '0';
     SET @accountprofile = LTRIM(RTRIM(ISNULL(@accountprofile, '')));
     IF @accountprofile = '0' SET @accountprofile = '';
+    SET @costcenter = LTRIM(RTRIM(ISNULL(@costcenter, '0')));
+    IF @costcenter = '' SET @costcenter = '0';
 
     DECLARE @fecha_inicio_mes DATE;
     DECLARE @fecha_fin_mes DATE;
@@ -109,6 +113,10 @@ BEGIN
             )
       )
       AND (@repunit = '0' OR SY_PERSON.REPLICATIONUNIT = @repunit)
+      AND (
+            @costcenter = '0'
+            OR LTRIM(RTRIM(ISNULL(PR_EMPLOYEE.CostCenter, ''))) = @costcenter
+      )
       AND (
             @accountprofile = ''
             OR LTRIM(RTRIM(ISNULL(PR_EMPLOYEE.AccountProfile, ''))) = @accountprofile

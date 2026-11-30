@@ -35420,6 +35420,10 @@ _PLANILLA_VERTICAL_NGSERVICIOS_OMIT_KEYS = frozenset({
     'ccname',
     'costcenter',
 })
+# hm_servigen: conceptos del vertical que no deben mostrarse (PrintText en mayúsculas).
+_PLANILLA_VERTICAL_SERVIGEN_OMIT_CONCEPT_HEADERS = frozenset({
+    'CANTIDAD DE DIAS DE AUSENCIA JUSTIF.',
+})
 
 
 def _es_bd_hm_ngservicios():
@@ -35428,6 +35432,15 @@ def _es_bd_hm_ngservicios():
         return str(get_active_database() or '').strip().lower() == 'hm_ngservicios'
     except Exception:
         return False
+
+
+def _planilla_vertical_filtrar_conceptos_cliente(concept_headers):
+    """Quita columnas de concepto según BD activa (p. ej. hm_servigen)."""
+    headers = list(concept_headers or [])
+    if not _es_cliente_servigen():
+        return headers
+    omit = _PLANILLA_VERTICAL_SERVIGEN_OMIT_CONCEPT_HEADERS
+    return [h for h in headers if str(h or '').strip().upper() not in omit]
 
 
 def _planilla_vertical_columnas_estaticas(omitir_pago_cts=False):
@@ -35950,6 +35963,7 @@ def reporte_planilla_vertical_post():
             cesados=cesados,
             costcenter=costcenter,
         )
+        concept_headers = _planilla_vertical_filtrar_conceptos_cliente(concept_headers)
         omitir_pago_cts = agrupar_cc != 'Y' and _es_proceso_pago_cts(cursor, cia, process)
         if agrupar_cc == 'Y':
             static_headers = list(_PLANILLA_VERTICAL_AGRUPADO_HEADERS_ES)

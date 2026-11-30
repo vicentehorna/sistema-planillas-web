@@ -85,6 +85,8 @@ BEGIN
             OR UPPER(LTRIM(RTRIM(ISNULL(CF.Description, '')))) = 'EFECTIVO'
           );
 
+    /* Permanente vigente: última P con PRPeriodStart <= @period.
+       No mezclar temporales en el MAX (un T posterior invalidaba la P vigente). */
     INSERT INTO #lista_rem_basica (person)
     SELECT EC.Person
     FROM PR_EmployeeConcept EC (NOLOCK)
@@ -111,6 +113,8 @@ BEGIN
                       AND T.Person = EC.Person
                       AND T.Concept = EC.Concept
                       AND T.PayRollType = EC.PayRollType
+                      AND T.FlagFrecuencyType = 'P'
+                      AND T.PRPeriodStart <= @period
                 )
             )
           )

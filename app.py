@@ -296,6 +296,8 @@ def inject_now():
         'es_multi_cia_apertura': sql_db_l in _APERTURAR_MASIVO_DBS,
         'es_garc': sql_db_l == 'hm_garc',
         'es_globaltec': sql_db_l == 'hm_globaltec',
+        'es_zilicom': sql_db_l == 'hm_zilicom',
+        'es_configuraciones_mapping2': sql_db_l in ('hm_globaltec', 'hm_zilicom'),
         'receta_only': es_vhornac,
         'mostrar_menu_receta': es_vhornac,
         'web_admin': bool(session.get('web_admin')) if current_user.is_authenticated else False,
@@ -1377,6 +1379,24 @@ def _es_cliente_globaltec():
     try:
         from database import get_active_database
         return str(get_active_database() or '').strip().lower() == 'hm_globaltec'
+    except Exception:
+        return False
+
+
+def _es_cliente_zilicom():
+    """True cuando la BD activa es hm_zilicom."""
+    try:
+        from database import get_active_database
+        return str(get_active_database() or '').strip().lower() == 'hm_zilicom'
+    except Exception:
+        return False
+
+
+def _es_cliente_configuraciones_mapping2():
+    """Pantalla Configuraciones (PR_Mapping2) habilitada en globaltec y zilicom."""
+    try:
+        from database import get_active_database
+        return str(get_active_database() or '').strip().lower() in ('hm_globaltec', 'hm_zilicom')
     except Exception:
         return False
 
@@ -11252,8 +11272,8 @@ def empresas_page():
 @app.route('/configuraciones')
 @login_required
 def configuraciones_page():
-    """Configuraciones PR_Mapping2 por empresa (inicialmente préstamos)."""
-    if not _es_cliente_globaltec():
+    """Configuraciones PR_Mapping2 por empresa (préstamos + ausencias)."""
+    if not _es_cliente_configuraciones_mapping2():
         abort(404)
     return render_template('maestro_configuraciones.html')
 
@@ -22643,8 +22663,8 @@ def api_empresas_listado():
 @login_required
 def api_configuraciones_obtener():
     """sp_pr_obtenerconfiguracion_mapping2_web: PR_Mapping2 de una compañía."""
-    if not _es_cliente_globaltec():
-        return jsonify({"error": "Configuraciones solo está disponible en hm_globaltec."}), 403
+    if not _es_cliente_configuraciones_mapping2():
+        return jsonify({"error": "Configuraciones no está disponible en esta base."}), 403
     body = request.get_json(silent=True) or {}
     company = str(body.get('company') or body.get('cia') or '').strip()
     if not company:
@@ -22666,6 +22686,14 @@ def api_configuraciones_obtener():
             "loanconceptvacaciones": _jsonable_value(r.get('loanconceptvacaciones')),
             "loanconceptutilidades": _jsonable_value(r.get('loanconceptutilidades')),
             "loanconceptgratificacion": _jsonable_value(r.get('loanconceptgratificacion')),
+            "absencesdaysconcept": _jsonable_value(r.get('absencesdaysconcept')),
+            "mrcompanydaysconcept": _jsonable_value(r.get('mrcompanydaysconcept')),
+            "mrallowancedaysnotaxconcept": _jsonable_value(r.get('mrallowancedaysnotaxconcept')),
+            "mrallowancedaystaxconcept": _jsonable_value(r.get('mrallowancedaystaxconcept')),
+            "mrbenefitsdaystaxconcept": _jsonable_value(r.get('mrbenefitsdaystaxconcept')),
+            "mrbenefitsdaysnotaxconcept": _jsonable_value(r.get('mrbenefitsdaysnotaxconcept')),
+            "mrvacationdaystaxconcept": _jsonable_value(r.get('mrvacationdaystaxconcept')),
+            "mrvacationdaysnotaxconcept": _jsonable_value(r.get('mrvacationdaysnotaxconcept')),
             "xlastuser": _jsonable_value(r.get('xlastuser')),
             "xlastdate": _jsonable_datetime_hm(r.get('xlastdate')),
         })
@@ -22683,9 +22711,9 @@ def api_configuraciones_obtener():
 @app.route('/api/configuraciones/guardar', methods=['POST'])
 @login_required
 def api_configuraciones_guardar():
-    """sp_pr_guardarconfiguracion_mapping2_web: conceptos de préstamo en PR_Mapping2."""
-    if not _es_cliente_globaltec():
-        return jsonify({"error": "Configuraciones solo está disponible en hm_globaltec."}), 403
+    """sp_pr_guardarconfiguracion_mapping2_web: préstamos + ausencias en PR_Mapping2."""
+    if not _es_cliente_configuraciones_mapping2():
+        return jsonify({"error": "Configuraciones no está disponible en esta base."}), 403
     body = request.get_json(silent=True) or {}
     company = str(body.get('company') or body.get('cia') or '').strip()
     if not company:
@@ -22697,13 +22725,26 @@ def api_configuraciones_guardar():
         cursor.execute(
             "EXEC sp_pr_guardarconfiguracion_mapping2_web "
             "@company=?, @loanconceptfinmes=?, @loanconceptvacaciones=?, "
-            "@loanconceptutilidades=?, @loanconceptgratificacion=?, @xlastuser=?",
+            "@loanconceptutilidades=?, @loanconceptgratificacion=?, "
+            "@absencesdaysconcept=?, @mrcompanydaysconcept=?, "
+            "@mrallowancedaysnotaxconcept=?, @mrallowancedaystaxconcept=?, "
+            "@mrbenefitsdaystaxconcept=?, @mrbenefitsdaysnotaxconcept=?, "
+            "@mrvacationdaystaxconcept=?, @mrvacationdaysnotaxconcept=?, "
+            "@xlastuser=?",
             (
                 company,
                 str(body.get('loanconceptfinmes') or '').strip() or None,
                 str(body.get('loanconceptvacaciones') or '').strip() or None,
                 str(body.get('loanconceptutilidades') or '').strip() or None,
                 str(body.get('loanconceptgratificacion') or '').strip() or None,
+                str(body.get('absencesdaysconcept') or '').strip() or None,
+                str(body.get('mrcompanydaysconcept') or '').strip() or None,
+                str(body.get('mrallowancedaysnotaxconcept') or '').strip() or None,
+                str(body.get('mrallowancedaystaxconcept') or '').strip() or None,
+                str(body.get('mrbenefitsdaystaxconcept') or '').strip() or None,
+                str(body.get('mrbenefitsdaysnotaxconcept') or '').strip() or None,
+                str(body.get('mrvacationdaystaxconcept') or '').strip() or None,
+                str(body.get('mrvacationdaysnotaxconcept') or '').strip() or None,
                 _xlastuser_id(),
             ),
         )

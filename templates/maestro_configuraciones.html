@@ -314,6 +314,62 @@
                         </select>
                     </div>
 
+                    <div class="col-12 cfg-seccion">Ausencias / descansos — conceptos Mapping2</div>
+                    <div class="col-12">
+                        <p class="cfg-hint mb-1">
+                            Conceptos que usa la asignación automática según días de falta, descanso médico,
+                            enfermedad, maternidad, paternidad, suspensión y licencias.
+                        </p>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="cboAbsencesDays" class="form-label fw-semibold text-muted">Faltas</label>
+                        <select id="cboAbsencesDays" class="form-select form-select-sm">
+                            <option value="">Seleccione...</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="cboMrCompanyDays" class="form-label fw-semibold text-muted">Descanso médico</label>
+                        <select id="cboMrCompanyDays" class="form-select form-select-sm">
+                            <option value="">Seleccione...</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="cboMrAllowanceNoTax" class="form-label fw-semibold text-muted">Enfermedad</label>
+                        <select id="cboMrAllowanceNoTax" class="form-select form-select-sm">
+                            <option value="">Seleccione...</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="cboMrAllowanceTax" class="form-label fw-semibold text-muted">Maternidad</label>
+                        <select id="cboMrAllowanceTax" class="form-select form-select-sm">
+                            <option value="">Seleccione...</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="cboMrBenefitsTax" class="form-label fw-semibold text-muted">Paternidad</label>
+                        <select id="cboMrBenefitsTax" class="form-select form-select-sm">
+                            <option value="">Seleccione...</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="cboMrBenefitsNoTax" class="form-label fw-semibold text-muted">Suspensión</label>
+                        <select id="cboMrBenefitsNoTax" class="form-select form-select-sm">
+                            <option value="">Seleccione...</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="cboMrVacationTax" class="form-label fw-semibold text-muted">Licencia sin goce</label>
+                        <select id="cboMrVacationTax" class="form-select form-select-sm">
+                            <option value="">Seleccione...</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="cboMrVacationNoTax" class="form-label fw-semibold text-muted">Licencia con goce</label>
+                        <select id="cboMrVacationNoTax" class="form-select form-select-sm">
+                            <option value="">Seleccione...</option>
+                        </select>
+                    </div>
+
                     <div class="col-12 cfg-seccion">Auditoría</div>
                     <div class="col-12">
                         <div class="row g-2 cfg-auditoria">
@@ -520,6 +576,14 @@ document.addEventListener('DOMContentLoaded', function () {
             fillSelect(document.getElementById('cboLoanVacaciones'), conceptos, data.loanconceptvacaciones);
             fillSelect(document.getElementById('cboLoanUtilidades'), conceptos, data.loanconceptutilidades);
             fillSelect(document.getElementById('cboLoanGratificacion'), conceptos, data.loanconceptgratificacion);
+            fillSelect(document.getElementById('cboAbsencesDays'), conceptos, data.absencesdaysconcept);
+            fillSelect(document.getElementById('cboMrCompanyDays'), conceptos, data.mrcompanydaysconcept);
+            fillSelect(document.getElementById('cboMrAllowanceNoTax'), conceptos, data.mrallowancedaysnotaxconcept);
+            fillSelect(document.getElementById('cboMrAllowanceTax'), conceptos, data.mrallowancedaystaxconcept);
+            fillSelect(document.getElementById('cboMrBenefitsTax'), conceptos, data.mrbenefitsdaystaxconcept);
+            fillSelect(document.getElementById('cboMrBenefitsNoTax'), conceptos, data.mrbenefitsdaysnotaxconcept);
+            fillSelect(document.getElementById('cboMrVacationTax'), conceptos, data.mrvacationdaystaxconcept);
+            fillSelect(document.getElementById('cboMrVacationNoTax'), conceptos, data.mrvacationdaysnotaxconcept);
             document.getElementById('txtXLastUserCfg').value = data.xlastuser || '';
             document.getElementById('txtXLastDateCfg').value = formatearFecha(data.xlastdate);
             if (data.description) {
@@ -547,6 +611,14 @@ document.addEventListener('DOMContentLoaded', function () {
                     loanconceptvacaciones: document.getElementById('cboLoanVacaciones').value.trim(),
                     loanconceptutilidades: document.getElementById('cboLoanUtilidades').value.trim(),
                     loanconceptgratificacion: document.getElementById('cboLoanGratificacion').value.trim(),
+                    absencesdaysconcept: document.getElementById('cboAbsencesDays').value.trim(),
+                    mrcompanydaysconcept: document.getElementById('cboMrCompanyDays').value.trim(),
+                    mrallowancedaysnotaxconcept: document.getElementById('cboMrAllowanceNoTax').value.trim(),
+                    mrallowancedaystaxconcept: document.getElementById('cboMrAllowanceTax').value.trim(),
+                    mrbenefitsdaystaxconcept: document.getElementById('cboMrBenefitsTax').value.trim(),
+                    mrbenefitsdaysnotaxconcept: document.getElementById('cboMrBenefitsNoTax').value.trim(),
+                    mrvacationdaystaxconcept: document.getElementById('cboMrVacationTax').value.trim(),
+                    mrvacationdaysnotaxconcept: document.getElementById('cboMrVacationNoTax').value.trim(),
                 }),
             });
             const data = await leerJson(res);

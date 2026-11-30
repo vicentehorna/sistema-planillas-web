@@ -30,15 +30,23 @@
     PR_ProcessType.ProcedureName en la BD del cliente; no se versiona en sql/ porque
     puede variar por empresa.
 
+    3) Traslape de asignaciones vigentes en el periodo (@period):
+       Si un trabajador tiene el mismo concepto más de una vez con
+       PRPeriodStart <= @period y (PRPeriodEnd IS NULL o >= @period),
+       el cálculo falla con error 512 (subconsulta con más de un valor).
+       Se reporta para corregir rangos antes de calcular.
+
     Parámetros:
       @cia         — compañía
       @payrolltype — tipo de planilla
       @processtype — proceso
+      @period      — periodo PRPeriod (opcional; si viene vacío no valida traslapes)
 */
 CREATE OR ALTER PROCEDURE [dbo].[sp_pr_validar_pre_calculo_web]
     @cia         VARCHAR(10),
     @payrolltype VARCHAR(20),
-    @processtype VARCHAR(20)
+    @processtype VARCHAR(20),
+    @period      VARCHAR(20) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -46,6 +54,7 @@ BEGIN
     SET @cia = LTRIM(RTRIM(ISNULL(@cia, '')));
     SET @payrolltype = LTRIM(RTRIM(ISNULL(@payrolltype, '')));
     SET @processtype = LTRIM(RTRIM(ISNULL(@processtype, '')));
+    SET @period = LTRIM(RTRIM(ISNULL(@period, '')));
 
     DECLARE @proceso_shortname VARCHAR(50);
     DECLARE @proceso_desc VARCHAR(200);
@@ -145,6 +154,59 @@ BEGIN
         LEFT JOIN SY_Person P (NOLOCK)
             ON P.Person = D.Person
            AND P.Company = @cia;
+
+    /* Traslapes vigentes en el periodo: mismo concepto cubriendo @period más de una vez. */
+    IF @period <> ''
+    BEGIN
+        INSERT INTO #errores (person, name, observacion)
+        SELECT
+            D.Person,
+            LTRIM(RTRIM(
+                ISNULL(P.LastName1, '') + ' ' +
+                ISNULL(P.LastName2, '') + ' ' +
+                ISNULL(P.Name1, '') + ' ' +
+                ISNULL(P.Name2, '')
+            )),
+            'tiene ' + CONVERT(VARCHAR(10), D.cnt)
+                + ' asignaciones traslapadas del concepto '
+                + CASE
+                    WHEN LTRIM(RTRIM(ISNULL(C.FormulaCode, ''))) <> ''
+                    THEN LTRIM(RTRIM(C.FormulaCode))
+                    ELSE LTRIM(RTRIM(ISNULL(C.Description, D.Concept)))
+                  END
+                + CASE
+                    WHEN LTRIM(RTRIM(ISNULL(C.Description, ''))) <> ''
+                         AND LTRIM(RTRIM(ISNULL(C.FormulaCode, ''))) <> ''
+                    THEN ' (' + LTRIM(RTRIM(C.Description)) + ')'
+                    ELSE ''
+                  END
+                + ' vigentes en el periodo '
+                + @period
+                + '. Corrija los rangos de inicio/fin antes de calcular.'
+        FROM (
+            SELECT
+                EC.Person,
+                EC.Concept,
+                COUNT(*) AS cnt
+            FROM PR_EmployeeConcept EC (NOLOCK)
+                INNER JOIN PR_Employee E (NOLOCK)
+                    ON E.Company = EC.Company
+                   AND E.Person = EC.Person
+                   AND E.PayRollType = EC.PayRollType
+                   AND UPPER(LTRIM(RTRIM(ISNULL(E.Status, '')))) = 'N'
+            WHERE EC.Company = @cia
+              AND EC.PayRollType = @payrolltype
+              AND EC.PRPeriodStart <= @period
+              AND (EC.PRPeriodEnd IS NULL OR EC.PRPeriodEnd >= @period)
+            GROUP BY EC.Person, EC.Concept
+            HAVING COUNT(*) > 1
+        ) D
+            INNER JOIN PR_Concept C (NOLOCK)
+                ON C.Concept = D.Concept
+               AND C.Company = @cia
+            LEFT JOIN SY_Person P (NOLOCK)
+                ON P.Person = D.Person;
+    END
 
     /* Vías: mensual (M/F/S) o liquidación (L/F/S). */
     IF @aplica_vias = 0

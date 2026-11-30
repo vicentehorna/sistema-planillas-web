@@ -350,6 +350,50 @@ BEGIN
     ) T
     WHERE ISNULL(T.AccountProfile, '') = '';
 
+    /* Traslapes vigentes en el periodo: provoca error 512 al calcular. */
+    INSERT INTO #errores (person, name, observacion)
+    SELECT
+        D.Person,
+        LTRIM(RTRIM(
+            ISNULL(P.LastName1, '') + ' ' +
+            ISNULL(P.LastName2, '') + ' ' +
+            ISNULL(P.Name1, '') + ' ' +
+            ISNULL(P.Name2, '')
+        )),
+        'tiene ' + CONVERT(VARCHAR(10), D.cnt)
+            + ' asignaciones traslapadas del concepto '
+            + CASE
+                WHEN LTRIM(RTRIM(ISNULL(C.FormulaCode, ''))) <> ''
+                THEN LTRIM(RTRIM(C.FormulaCode))
+                ELSE LTRIM(RTRIM(ISNULL(C.Description, D.Concept)))
+              END
+            + CASE
+                WHEN LTRIM(RTRIM(ISNULL(C.Description, ''))) <> ''
+                     AND LTRIM(RTRIM(ISNULL(C.FormulaCode, ''))) <> ''
+                THEN ' (' + LTRIM(RTRIM(C.Description)) + ')'
+                ELSE ''
+              END
+            + ' vigentes en el periodo. Corrija los rangos de inicio/fin.'
+    FROM (
+        SELECT
+            EC.Person,
+            EC.Concept,
+            COUNT(*) AS cnt
+        FROM PR_EmployeeConcept EC (NOLOCK)
+            INNER JOIN #empleados_periodo EP ON EC.Person = EP.person
+        WHERE EC.Company = @cia
+          AND EC.PayRollType = @payrolltype
+          AND EC.PRPeriodStart <= @period
+          AND (EC.PRPeriodEnd IS NULL OR EC.PRPeriodEnd >= @period)
+        GROUP BY EC.Person, EC.Concept
+        HAVING COUNT(*) > 1
+    ) D
+        INNER JOIN PR_Concept C (NOLOCK)
+            ON C.Concept = D.Concept
+           AND C.Company = @cia
+        LEFT JOIN SY_Person P (NOLOCK)
+            ON P.Person = D.Person;
+
     SELECT
         LTRIM(RTRIM(ISNULL(person, ''))) AS person,
         LTRIM(RTRIM(ISNULL(name, ''))) AS name,

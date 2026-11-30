@@ -40645,16 +40645,21 @@ def _validacion_planilla_rows_to_mensajes(rows):
     return mensajes
 
 
-def _validar_pre_calculo_planilla_mensajes(cursor, cia, payrolltype, processtype):
-    """sp_pr_validar_pre_calculo_web → permanentes duplicados + vías (mensual/FIN_DE_MES/LIQUIDACION).
+def _validar_pre_calculo_planilla_mensajes(cursor, cia, payrolltype, processtype, period=None):
+    """sp_pr_validar_pre_calculo_web → permanentes duplicados + vías + traslapes de periodo.
 
     En hm_aci/hm_aci2 + mensual el SP omite el formulador (solo maestro vs procedimiento).
     Liquidación compara Insertar en liquidación (L), fórmulas del proceso y nemónicos del SP.
+    Si @period viene informado, también detecta asignaciones traslapadas vigentes
+    (mismo concepto cubriendo el periodo más de una vez → error 512 al calcular).
     """
+    period_val = ''
+    if period is not None and str(period).strip() not in ('', '0'):
+        period_val = _normalize_pr_period(period)
     cursor.execute(
         "EXEC sp_pr_validar_pre_calculo_web "
-        "@cia=?, @payrolltype=?, @processtype=?",
-        (cia, payrolltype, processtype),
+        "@cia=?, @payrolltype=?, @processtype=?, @period=?",
+        (cia, payrolltype, processtype, period_val or None),
     )
     rows = _dicts_first_nonempty_resultset(cursor)
     return _validacion_planilla_rows_to_mensajes(rows)
@@ -40856,11 +40861,12 @@ def api_procesar_planilla_trabajadores():
 @app.route('/api/procesar-planilla/validar-pre-calculo', methods=['POST'])
 @login_required
 def api_procesar_planilla_validar_pre_calculo():
-    """sp_pr_validar_pre_calculo_web: duplicidad de conceptos antes del cálculo."""
+    """sp_pr_validar_pre_calculo_web: duplicidad/traslapes de conceptos antes del cálculo."""
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or '').strip()
     payrolltype = str(body.get('payrolltype') or body.get('payroll_type') or '').strip()
     processtype = str(body.get('processtype') or body.get('proceso') or '').strip()
+    period = body.get('period')
     if not cia or not payrolltype or not processtype:
         return jsonify({"error": "Faltan compañía, tipo de planilla o proceso."}), 400
     conn = None
@@ -40869,7 +40875,7 @@ def api_procesar_planilla_validar_pre_calculo():
         conn = get_db_connection()
         cursor = conn.cursor()
         validaciones = _validar_pre_calculo_planilla_mensajes(
-            cursor, cia, payrolltype, processtype
+            cursor, cia, payrolltype, processtype, period=period
         )
         return jsonify({
             "validaciones": validaciones,
@@ -41148,7 +41154,7 @@ def ejecutar_calculo_planilla():
 
         try:
             pre_validaciones = _validar_pre_calculo_planilla_mensajes(
-                cursor, cia, payroll_type, processtype
+                cursor, cia, payroll_type, processtype, period=period
             )
         except Exception:
             logging.exception('validar_pre_calculo_planilla antes de ejecutar_calculo_planilla')
@@ -41158,7 +41164,8 @@ def ejecutar_calculo_planilla():
             return jsonify(
                 {
                     'error': (
-                        'No se puede calcular: hay conceptos configurados en más de una vía. '
+                        'No se puede calcular: hay conceptos con configuración inválida '
+                        '(más de una vía, permanentes duplicados o asignaciones traslapadas). '
                         'Revise las validaciones previas.'
                     ),
                     'validaciones_pre': pre_validaciones,
@@ -41329,7 +41336,7 @@ def ejecutar_calculo_streaming():
 
             try:
                 pre_validaciones = _validar_pre_calculo_planilla_mensajes(
-                    cursor, cia, payroll_type, processtype
+                    cursor, cia, payroll_type, processtype, period=period
                 )
             except Exception:
                 logging.exception('validar_pre_calculo_planilla antes de ejecutar_calculo_streaming')
@@ -41341,7 +41348,8 @@ def ejecutar_calculo_streaming():
                     + json.dumps(
                         {
                             'error': (
-                                'No se puede calcular: hay conceptos configurados en más de una vía. '
+                                'No se puede calcular: hay conceptos con configuración inválida '
+                                '(más de una vía, permanentes duplicados o asignaciones traslapadas). '
                                 'Revise las validaciones previas.'
                             ),
                             'validaciones_pre': pre_validaciones,
@@ -41824,7 +41832,7 @@ def ejecutar_comparar_planilla_streaming():
             _drain_pyodbc_cursor(cursor)
             try:
                 pre_validaciones = _validar_pre_calculo_planilla_mensajes(
-                    cursor, cia, payroll_type, processtype
+                    cursor, cia, payroll_type, processtype, period=period
                 )
             except Exception:
                 logging.exception('comparar_planilla pre-validacion')
@@ -42251,7 +42259,7 @@ def ejecutar_calculo_masivo_streaming():
             for cia, payroll_type, processtype in grupos_pre:
                 try:
                     msgs = _validar_pre_calculo_planilla_mensajes(
-                        cursor, cia, payroll_type, processtype
+                        cursor, cia, payroll_type, processtype, period=period
                     )
                     for m in msgs:
                         pre_validaciones.append(f'[{cia}] {m}')
@@ -42265,8 +42273,9 @@ def ejecutar_calculo_masivo_streaming():
                     'data: '
                     + json.dumps({
                         'error': (
-                            'No se puede calcular: hay conceptos configurados en más de una vía '
-                            'o permanentes duplicados. Revise las validaciones previas.'
+                            'No se puede calcular: hay conceptos con configuración inválida '
+                            '(más de una vía, permanentes duplicados o asignaciones traslapadas). '
+                            'Revise las validaciones previas.'
                         ),
                         'validaciones_pre': pre_validaciones,
                     })

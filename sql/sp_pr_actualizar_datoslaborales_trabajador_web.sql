@@ -6,7 +6,8 @@
     Si cambia DiasVacaciones (sin reingreso), también ejecuta sp_pr_actualizar_vacaciones
     para sincronizar Days/AcquiredDays de todos los periodos.
 
-    Nota: la asignación REM_BASICA solo se crea en sp_pr_registrar_trabajador_web (alta).
+    Sincroniza REM_BASICA permanente (PR_EmployeeConcept) cuando cambia @sueldo
+    (actualiza valor o crea asignación si no existe; omite Construcción Civil).
     Sincroniza FLAG_ASIG_FAM permanente con @flagasigfamiliar (Y=asegura, N=elimina).
 */
 CREATE OR ALTER PROCEDURE [dbo].[sp_pr_actualizar_datoslaborales_trabajador_web]
@@ -219,6 +220,148 @@ BEGIN
         xlastuser = NULLIF(LTRIM(RTRIM(@xlastuser)), '')
     WHERE company = @cia
       AND person = @person;
+
+    /* Sincroniza REM_BASICA permanente con el sueldo de ficha */
+    IF @rembasica IS NOT NULL AND @rembasica > 0
+    BEGIN
+        DECLARE @concept_rembasica VARCHAR(20) = NULL;
+        DECLARE @payroll_rem VARCHAR(20) = NULL;
+        DECLARE @cc_rem VARCHAR(20) = '';
+        DECLARE @ccname_rem VARCHAR(20) = '';
+        DECLARE @rep_rem VARCHAR(20) = 'LIMA';
+        DECLARE @period_rem VARCHAR(10) = NULL;
+        DECLARE @entry_rem DATETIME = NULL;
+        DECLARE @es_construccion CHAR(1) = 'N';
+        DECLARE @employeetype_rem VARCHAR(20) = NULL;
+
+        SELECT
+            @payroll_rem = e.PayRollType,
+            @cc_rem = ISNULL(e.CostCenter, ''),
+            @ccname_rem = ISNULL(e.Costcentername, ISNULL(e.CostCenter, '')),
+            @entry_rem = ISNULL(e.ReEntryDate, e.EntryDate),
+            @employeetype_rem = e.EmployeeType
+        FROM PR_Employee e (NOLOCK)
+        WHERE e.Company = @cia AND e.Person = @person;
+
+        SELECT TOP 1 @rep_rem = ISNULL(NULLIF(LTRIM(RTRIM(p.ReplicationUnit)), ''), 'LIMA')
+        FROM SY_Person p (NOLOCK)
+        WHERE p.Person = @person;
+
+        IF EXISTS (
+            SELECT 1 FROM PR_EmployeeType et (NOLOCK)
+            WHERE et.EmployeeType = @employeetype_rem
+              AND (
+                    et.PDT = '27'
+                 OR UPPER(LTRIM(RTRIM(ISNULL(et.Description, '')))) LIKE '%CONSTRUCCION%'
+              )
+        )
+            SET @es_construccion = 'Y';
+
+        IF @es_construccion = 'N' AND EXISTS (
+            SELECT 1 FROM PR_PayRollType pt (NOLOCK)
+            WHERE pt.PayRollType = @payroll_rem
+              AND (
+                    UPPER(LTRIM(RTRIM(ISNULL(pt.Description, '')))) LIKE '%CONSTRUCCION%'
+                 OR UPPER(LTRIM(RTRIM(ISNULL(pt.ShortName, '')))) LIKE '%CONSTRUCCION%'
+              )
+        )
+            SET @es_construccion = 'Y';
+
+        IF @es_construccion = 'N' AND @payroll_rem IS NOT NULL
+        BEGIN
+            SELECT TOP 1 @concept_rembasica = c.Concept
+            FROM PR_Concept c (NOLOCK)
+            WHERE c.Company = @cia
+              AND c.Status = 'A'
+              AND LTRIM(RTRIM(ISNULL(c.FormulaCode, ''))) = 'REM_BASICA'
+            ORDER BY c.Concept;
+
+            IF @concept_rembasica IS NOT NULL
+            BEGIN
+                IF EXISTS (
+                    SELECT 1
+                    FROM PR_EmployeeConcept ec (NOLOCK)
+                    WHERE ec.Company = @cia
+                      AND ec.Person = @person
+                      AND ec.Concept = @concept_rembasica
+                      AND ec.PayRollType = @payroll_rem
+                      AND ec.FlagFrecuencyType = 'P'
+                      AND ec.PRPeriodEnd IS NULL
+                )
+                BEGIN
+                    UPDATE PR_EmployeeConcept
+                    SET ConceptValue = @rembasica,
+                        ConceptValueLo = @rembasica,
+                        ConceptValueEx = 0,
+                        CostCenter = CASE
+                            WHEN NULLIF(LTRIM(RTRIM(ISNULL(CostCenter, ''))), '') IS NULL
+                                THEN @cc_rem
+                            ELSE CostCenter
+                        END,
+                        CostCenterCode = CASE
+                            WHEN NULLIF(LTRIM(RTRIM(ISNULL(CostCenterCode, ''))), '') IS NULL
+                                THEN @ccname_rem
+                            ELSE CostCenterCode
+                        END,
+                        XLastUser = NULLIF(LTRIM(RTRIM(@xlastuser)), ''),
+                        XLastDate = GETDATE()
+                    WHERE Company = @cia
+                      AND Person = @person
+                      AND Concept = @concept_rembasica
+                      AND PayRollType = @payroll_rem
+                      AND FlagFrecuencyType = 'P'
+                      AND PRPeriodEnd IS NULL
+                      AND (
+                            ISNULL(ConceptValue, 0) <> @rembasica
+                         OR ISNULL(ConceptValueLo, 0) <> @rembasica
+                      );
+                END
+                ELSE
+                BEGIN
+                    IF @entry_rem IS NOT NULL
+                    BEGIN
+                        SELECT TOP 1 @period_rem = p.PRPeriod
+                        FROM PR_Period p (NOLOCK)
+                        WHERE p.Company = @cia
+                          AND p.PayRollType = @payroll_rem
+                          AND @entry_rem BETWEEN p.DateBegin AND p.DateEnd
+                        ORDER BY p.PRPeriod;
+
+                        IF @period_rem IS NULL
+                            SELECT TOP 1 @period_rem = p.PRPeriod
+                            FROM PR_Period p (NOLOCK)
+                            WHERE p.Company = @cia
+                              AND p.PayRollType = @payroll_rem
+                              AND p.DateBegin >= @entry_rem
+                            ORDER BY p.DateBegin ASC, p.PRPeriod ASC;
+
+                        IF @period_rem IS NULL
+                            SELECT TOP 1 @period_rem = p.PRPeriod
+                            FROM PR_Period p (NOLOCK)
+                            WHERE p.Company = @cia
+                              AND p.PayRollType = @payroll_rem
+                            ORDER BY p.PRPeriod DESC;
+                    END;
+
+                    IF @period_rem IS NOT NULL
+                        INSERT INTO PR_EmployeeConcept (
+                            Person, Company, Concept, PayRollType, PRPeriodStart, CostCenter,
+                            PRPeriodEnd, ConceptValue, Application, ConceptCurrency, Comments,
+                            FlagApplyFormula, FlagFrecuencyType, ReplicationUnit,
+                            XLastUser, XLastDate, ConceptValueLo, ConceptValueEx, ExchangeRate,
+                            CostCenterCode, Project, ProjectCode, PercentageDistribution, FlagCopy
+                        )
+                        VALUES (
+                            @person, @cia, @concept_rembasica, @payroll_rem, @period_rem, @cc_rem,
+                            NULL, @rembasica, NULL, 'LO', NULL,
+                            'N', 'P', @rep_rem,
+                            NULLIF(LTRIM(RTRIM(@xlastuser)), ''), GETDATE(), @rembasica, 0, 0,
+                            @ccname_rem, '', '', 'A', NULL
+                        );
+                END
+            END
+        END
+    END;
 
     /* Sincroniza FLAG_ASIG_FAM permanente con el check de ficha */
     BEGIN

@@ -1467,6 +1467,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         const cia = cboCia.value.trim();
         const payrolltype = cboPt.value.trim();
         const processtype = cboProc.value.trim();
+        const period = (document.getElementById('hidPeriodoCalculo') || {}).value
+            ? document.getElementById('hidPeriodoCalculo').value.trim()
+            : '';
         if (!cia || !payrolltype || !processtype) {
             ocultarValidacionesPreCalculo();
             return [];
@@ -1475,7 +1478,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             const res = await fetch(URL_VALIDAR_PRE_CALCULO, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cia, payrolltype, processtype })
+                body: JSON.stringify({ cia, payrolltype, processtype, period })
             });
             const data = await res.json();
             if (!res.ok || data.error) {

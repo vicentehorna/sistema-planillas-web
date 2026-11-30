@@ -55,7 +55,8 @@ BEGIN
         SUM(lpat) AS lpat,
         SUM(fer) AS fer,
         SUM(descanso) AS descanso,
-        SUM(normal) + SUM(descanso) AS diastrab
+        /* Plantilla Asistencia TOTAL = AS+DO+FR+DT + FI+FJ+VC+DM+RT + DU+LSG */
+        SUM(diastrab) AS diastrab
     FROM (
         SELECT
             b.DocumentNumber AS dni,
@@ -74,7 +75,10 @@ BEGIN
             CASE WHEN RTRIM(a.RegisterType) = 'LSG' THEN 1 ELSE 0 END AS lsg,
             CASE WHEN RTRIM(a.RegisterType) = 'LP' THEN 1 ELSE 0 END AS lpat,
             CASE WHEN RTRIM(a.RegisterType) = 'FR' THEN 1 ELSE 0 END AS fer,
-            CASE WHEN RTRIM(a.RegisterType) IN ('DO', 'DT') THEN 1 ELSE 0 END AS descanso
+            CASE WHEN RTRIM(a.RegisterType) IN ('DO', 'DT') THEN 1 ELSE 0 END AS descanso,
+            CASE WHEN RTRIM(a.RegisterType) IN (
+                'AS', 'DO', 'DT', 'FR', 'FI', 'FJ', 'VC', 'DM', 'RT', 'DU', 'LSG'
+            ) THEN 1 ELSE 0 END AS diastrab
         FROM PR_REGISTERHOUR a WITH (NOLOCK)
             INNER JOIN SY_Person b WITH (NOLOCK)
                 ON a.Person = b.Person

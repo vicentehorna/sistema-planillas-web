@@ -14540,6 +14540,34 @@ def _tareong_servigen_find_header(rows_raw):
     return None
 
 
+def _tareong_servigen_day_cols_from_row(row):
+    """
+    Mapa día→columna desde una fila de números 1..31.
+    Exige secuencia contigua (col[d+1] == col[d]+1) desde el día 1, para no
+    confundir el mes (p.ej. celda con 11) con el día 11 cuando data_only=True.
+    """
+    by_day = {}
+    for j, cell in enumerate(row or []):
+        val = _tareong_norm_cell(cell)
+        if not val.isdigit():
+            continue
+        d = int(val)
+        if 1 <= d <= 31:
+            by_day.setdefault(d, []).append(j)
+    for start_col in by_day.get(1, []):
+        tmp = {1: start_col}
+        for d in range(2, 32):
+            expect = start_col + d - 1
+            opts = by_day.get(d) or []
+            if expect in opts:
+                tmp[d] = expect
+            else:
+                break
+        if len(tmp) >= 28:
+            return tmp
+    return {}
+
+
 def _tareong_servigen_parse_sheet(rows_raw, tipotareo):
     """Parsea una hoja Servigen → lista de dicts (hour01..31 + sede)."""
     if not rows_raw:
@@ -14557,21 +14585,13 @@ def _tareong_servigen_parse_sheet(rows_raw, tipotareo):
     if person_col is None:
         return [], {'tipotareo': tipotareo, 'total_filas': 0, 'skip': 'sin_dni'}
 
-    # Servigen: los días 1..31 están en la fila de encabezado y/o en la fila superior
-    # (no usar el fallback NG que asume inicio en col 5 / AGENCIA).
-    # Preferir la fila con más días detectados (a veces el 31 solo está arriba).
+    # Servigen: días 1..31 en fila superior al encabezado (evitar mes=11 como día 11).
     day_cols = {}
     best = {}
     for look in (header_idx - 1, header_idx, header_idx - 2):
         if look < 0 or look >= len(rows_raw):
             continue
-        tmp = {}
-        for j, cell in enumerate(rows_raw[look] or []):
-            val = _tareong_norm_cell(cell)
-            if val.isdigit():
-                d = int(val)
-                if 1 <= d <= 31 and d not in tmp:
-                    tmp[d] = j
+        tmp = _tareong_servigen_day_cols_from_row(rows_raw[look])
         if len(tmp) > len(best):
             best = tmp
     if len(best) >= 28:

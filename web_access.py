@@ -190,6 +190,12 @@ ENDPOINT_MENU_MAP = {
     'reporte_contratistas_post': 'reporte_contratistas',
     'api_reporte_planilla_anual_concepto': 'reporte_planilla_anual_concepto',
     'generar_boletas_page': 'generar_boletas',
+    'get_lista_boletas': 'generar_boletas',
+    'preview_boleta': 'generar_boletas',
+    'procesar_boletas_masivo': 'generar_boletas',
+    'descargar_zip_boletas': 'generar_boletas',
+    'enviar_boletas_masivo': 'generar_boletas',
+    'subir_boletas_portal': 'generar_boletas',
     'formato_utilidades_page': 'formato_utilidades',
 }
 
@@ -326,6 +332,13 @@ PATH_PREFIX_MENU_MAP = {
     '/reporte-trabajadores': 'reporte_trabajadores',
     '/api/reportes/envio-boletas': 'reporte_envio_boletas',
     '/reporte-envio-boletas': 'reporte_envio_boletas',
+    '/generar_boletas': 'generar_boletas',
+    '/get_lista_boletas': 'generar_boletas',
+    '/preview_boleta': 'generar_boletas',
+    '/procesar_boletas_masivo': 'generar_boletas',
+    '/descargar_zip_boletas': 'generar_boletas',
+    '/enviar_boletas_masivo': 'generar_boletas',
+    '/subir_boletas_portal': 'generar_boletas',
     '/api/liquidaciones/mapa-conceptos': 'mapa_conceptos_liquidacion',
     '/liquidaciones/mapa_conceptos_liquidacion': 'mapa_conceptos_liquidacion',
     '/pago-haberes/scotiabank': 'pago_scotiabank',
@@ -355,9 +368,89 @@ def default_access_state() -> dict:
     }
 
 
+def _load_user_web_access_from_tables(cursor, userid: str) -> Optional[dict]:
+    """
+    Fallback cuando no hay permiso EXECUTE sobre el SP (p. ej. hm_sgp):
+    lee WEB_UserAccessProfile / WEB_AccessProfile / WEB_AccessProfileMenu.
+    None → tablas ausentes (caller trata como unrestricted).
+    """
+    cursor.execute(
+        """
+        SELECT 1
+        WHERE OBJECT_ID('dbo.WEB_UserAccessProfile', 'U') IS NOT NULL
+          AND OBJECT_ID('dbo.WEB_AccessProfile', 'U') IS NOT NULL
+          AND OBJECT_ID('dbo.WEB_AccessProfileMenu', 'U') IS NOT NULL
+          AND OBJECT_ID('dbo.WEB_MenuOption', 'U') IS NOT NULL
+        """
+    )
+    if not cursor.fetchone():
+        return None
+
+    cursor.execute(
+        """
+        SELECT
+            uap.ProfileCode,
+            ISNULL(ap.FlagAdmin, 'N') AS FlagAdmin
+        FROM WEB_UserAccessProfile uap (NOLOCK)
+        INNER JOIN WEB_AccessProfile ap (NOLOCK)
+            ON ap.ProfileCode = uap.ProfileCode
+           AND ap.Status = 'A'
+        WHERE uap.UserID = ?
+        """,
+        (userid,),
+    )
+    row = cursor.fetchone()
+    if not row:
+        return {
+            'unrestricted': True,
+            'web_admin': False,
+            'profilecode': None,
+            'menus': [],
+        }
+
+    profilecode = str(row[0] or '').strip() or None
+    flagadmin = str(row[1] or 'N').strip().upper()
+    if flagadmin == 'Y':
+        cursor.execute(
+            """
+            SELECT m.MenuCode
+            FROM WEB_MenuOption m (NOLOCK)
+            WHERE m.Status = 'A'
+            ORDER BY m.SortOrder
+            """
+        )
+        menus = [str(r[0]).strip() for r in cursor.fetchall() if r and r[0]]
+        return {
+            'unrestricted': False,
+            'web_admin': True,
+            'profilecode': profilecode,
+            'menus': menus,
+        }
+
+    cursor.execute(
+        """
+        SELECT pm.MenuCode
+        FROM WEB_AccessProfileMenu pm (NOLOCK)
+        INNER JOIN WEB_MenuOption m (NOLOCK)
+            ON m.MenuCode = pm.MenuCode
+           AND m.Status = 'A'
+        WHERE pm.ProfileCode = ?
+        ORDER BY m.SortOrder
+        """,
+        (profilecode,),
+    )
+    menus = [str(r[0]).strip() for r in cursor.fetchall() if r and r[0]]
+    return {
+        'unrestricted': False,
+        'web_admin': False,
+        'profilecode': profilecode,
+        'menus': menus,
+    }
+
+
 def load_user_web_access(userid: str, get_connection, dicts_multi=None) -> dict:
     """
-    Carga permisos desde SP. Si falla (tabla/SP ausente en otras BD) → unrestricted.
+    Carga permisos desde SP. Si falla EXECUTE/tablas ausentes → fallback SELECT o unrestricted.
     """
     state = default_access_state()
     userid = (userid or '').strip()
@@ -368,42 +461,53 @@ def load_user_web_access(userid: str, get_connection, dicts_multi=None) -> dict:
     try:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute(
-            "EXEC sp_web_obtener_menus_usuario_web @userid=?",
-            (userid,),
-        )
+        try:
+            cursor.execute(
+                "EXEC sp_web_obtener_menus_usuario_web @userid=?",
+                (userid,),
+            )
 
-        # Resultset 1: flags
-        cols1 = [str(c[0]).lower() for c in (cursor.description or [])]
-        row1 = cursor.fetchone()
-        flags = {}
-        if row1 and cols1:
-            flags = {cols1[i]: row1[i] for i in range(len(cols1))}
+            # Resultset 1: flags
+            cols1 = [str(c[0]).lower() for c in (cursor.description or [])]
+            row1 = cursor.fetchone()
+            flags = {}
+            if row1 and cols1:
+                flags = {cols1[i]: row1[i] for i in range(len(cols1))}
 
-        menus: list[str] = []
-        if cursor.nextset():
-            cols2 = [str(c[0]).lower() for c in (cursor.description or [])]
-            while True:
-                row = cursor.fetchone()
-                if row is None:
-                    break
-                rd = {cols2[i]: row[i] for i in range(len(cols2))} if cols2 else {}
-                code = str(rd.get('menucode') or '').strip()
-                if code:
-                    menus.append(code)
+            menus: list[str] = []
+            if cursor.nextset():
+                cols2 = [str(c[0]).lower() for c in (cursor.description or [])]
+                while True:
+                    row = cursor.fetchone()
+                    if row is None:
+                        break
+                    rd = {cols2[i]: row[i] for i in range(len(cols2))} if cols2 else {}
+                    code = str(rd.get('menucode') or '').strip()
+                    if code:
+                        menus.append(code)
 
-        unrestricted = int(flags.get('unrestricted') or 0) == 1
-        web_admin = int(flags.get('web_admin') or 0) == 1
-        profilecode = flags.get('profilecode')
-        profilecode = str(profilecode).strip() if profilecode else None
+            unrestricted = int(flags.get('unrestricted') or 0) == 1
+            web_admin = int(flags.get('web_admin') or 0) == 1
+            profilecode = flags.get('profilecode')
+            profilecode = str(profilecode).strip() if profilecode else None
 
-        state = {
-            'unrestricted': unrestricted,
-            'web_admin': web_admin,
-            'profilecode': profilecode,
-            'menus': menus,
-        }
-        return state
+            return {
+                'unrestricted': unrestricted,
+                'web_admin': web_admin,
+                'profilecode': profilecode,
+                'menus': menus,
+            }
+        except Exception as sp_err:
+            # hm_sgp (y similares): web puede SELECT tablas pero no EXECUTE SPs.
+            logging.warning(
+                "load_user_web_access SP falló userid=%s; intento tablas. err=%s",
+                userid,
+                sp_err,
+            )
+            fallback = _load_user_web_access_from_tables(cursor, userid)
+            if fallback is not None:
+                return fallback
+            raise
     except Exception:
         logging.exception("load_user_web_access userid=%s", userid)
         return default_access_state()

@@ -725,12 +725,14 @@
                 </li>
                 {% endif %}
 
+                {% set generales_active = request.endpoint in ('empresas_page', 'configuraciones_page', 'conceptos_page', 'tipos_planilla_page', 'formulas_page', 'usuarios_empresa_page', 'companias_branding_page', 'comparar_planillas_page', 'comparar_planillas_resultado_page', 'perfiles_acceso_page', 'asignar_perfiles_page') or (mostrar_menu_receta and request.endpoint == 'receta_page') %}
+                {% set show_generales = can_menu('empresas') or (es_configuraciones_mapping2 and can_menu('configuraciones')) or can_menu('conceptos') or can_menu('tipos_planilla') or can_menu('formulas') or can_menu('usuarios_empresa') or can_menu('companias_branding') or can_menu('comparar_planillas') or can_menu('perfiles_acceso') or can_menu('asignar_perfiles') or (mostrar_menu_receta and can_menu('receta')) %}
+                {% set show_tablas = can_menu('cuentas_bancarias') or can_menu('cargos') or can_menu('centros_costo') or can_menu('tipos_documento') or can_menu('unidades') or can_menu('parametros') or (es_garc and can_menu('horas_trabajadas')) or can_menu('usuarios') %}
+                {% if show_generales or show_tablas %}
                 <li class="py-0">
                     <p class="sidebar-section-title px-3 mt-3 mb-0 text-uppercase fw-bold opacity-50">Configuración</p>
                 </li>
-
-                {% set generales_active = request.endpoint in ('empresas_page', 'configuraciones_page', 'conceptos_page', 'tipos_planilla_page', 'formulas_page', 'usuarios_empresa_page', 'companias_branding_page', 'comparar_planillas_page', 'comparar_planillas_resultado_page', 'perfiles_acceso_page', 'asignar_perfiles_page') or (mostrar_menu_receta and request.endpoint == 'receta_page') %}
-                {% set show_generales = can_menu('empresas') or (es_configuraciones_mapping2 and can_menu('configuraciones')) or can_menu('conceptos') or can_menu('tipos_planilla') or can_menu('formulas') or can_menu('usuarios_empresa') or can_menu('companias_branding') or can_menu('comparar_planillas') or can_menu('perfiles_acceso') or can_menu('asignar_perfiles') or (mostrar_menu_receta and can_menu('receta')) %}
+                {% endif %}
                 {% if show_generales %}
                 <li class="sidebar-menu-parent {{ 'active' if generales_active else '' }}">
                     <a href="#submenuGenerales"
@@ -825,7 +827,6 @@
                 {% endif %}
 
                 {% set tablas_active = request.endpoint in ('cuentas_bancarias_page', 'cargos_page', 'centros_costo_page', 'tipos_documento_page', 'unidades_page', 'parametros_page', 'horas_trabajadas_page', 'usuarios_page') %}
-                {% set show_tablas = can_menu('cuentas_bancarias') or can_menu('cargos') or can_menu('centros_costo') or can_menu('tipos_documento') or can_menu('unidades') or can_menu('parametros') or (es_garc and can_menu('horas_trabajadas')) or can_menu('usuarios') %}
                 {% if show_tablas %}
                 <li class="sidebar-menu-parent {{ 'active' if tablas_active else '' }}">
                     <a href="#submenuTablas"
@@ -898,9 +899,14 @@
                 </li>
                 {% endif %}
 
+                {% set carga_masiva_active = request.endpoint in ('plantillas_importacion_page', 'importacion_conceptos_page') %}
+                {% set show_carga_masiva = can_menu('plantillas_importacion') or can_menu('importacion_conceptos') %}
+                {% set show_administracion = can_menu('trabajadores') or can_menu('asignacion_conceptos') or can_menu('registro_vacaciones') or can_menu('registro_descansos_medicos') or show_carga_masiva %}
+                {% if show_administracion %}
                 <li class="py-0">
                     <p class="sidebar-section-title px-3 mt-4 mb-0 text-uppercase fw-bold opacity-50">Administración</p>
                 </li>
+                {% endif %}
 
                 {% if can_menu('trabajadores') %}
                 <li class="{{ 'active' if request.endpoint in ('trabajadores_page', 'trabajadores_editar') else '' }}">
@@ -934,8 +940,6 @@
                 </li>
                 {% endif %}
 
-                {% set carga_masiva_active = request.endpoint in ('plantillas_importacion_page', 'importacion_conceptos_page') %}
-                {% set show_carga_masiva = can_menu('plantillas_importacion') or can_menu('importacion_conceptos') %}
                 {% if show_carga_masiva %}
                 <li class="sidebar-menu-parent {{ 'active' if carga_masiva_active else '' }}">
                     <a href="#submenuCargaMasiva"
@@ -979,13 +983,17 @@
                 </li>
                 {% endif %}
 
-                <li class="py-0">
-                    <p class="sidebar-section-title px-3 mt-4 mb-0 text-uppercase fw-bold opacity-50">Procesos</p>
-                </li>
-
                 {% set es_multi_cia_apertura = es_multi_cia_apertura if es_multi_cia_apertura is defined else ((sql_database or '')|lower in ['hm_alamo', 'hm_garc']) %}
                 {% set calculos_active = request.endpoint in ('aperturar_periodos_page', 'aperturar_periodos_masivo_page', 'procesar_planilla_page', 'procesar_planilla_masivo_page', 'reporte_log_calculo_page') %}
                 {% set show_calculos = can_menu('aperturar_periodos') or can_menu('aperturar_periodos_masivo') or can_menu('procesar_planilla') or can_menu('procesar_planilla_masivo') or can_menu('log_calculo') %}
+                {# Otros bloques de Procesos (PLAME, AFP, pagos, etc.) ya se ocultan con sus propios show_*; el título solo si hay al menos cálculos u otra opción típica de procesos #}
+                {% set show_procesos_titulo = show_calculos or can_menu('control_prestamos') or can_menu('plame_validar') or can_menu('plame_archivo_14') or can_menu('afpnet') or can_menu('pago_telecredito') or can_menu('formato_cts') or can_menu('formato_liquidacion') or can_menu('certificado_quinta') or can_menu('tregistro_importar') %}
+                {% if show_procesos_titulo %}
+                <li class="py-0">
+                    <p class="sidebar-section-title px-3 mt-4 mb-0 text-uppercase fw-bold opacity-50">Procesos</p>
+                </li>
+                {% endif %}
+
                 {% if show_calculos %}
                 <li class="sidebar-menu-parent {{ 'active' if calculos_active else '' }}">
                     <a href="#submenuCalculos"
@@ -1694,14 +1702,17 @@
                 </li>
                 {% endif %}
 
-                <li class="py-0">
-                    <p class="sidebar-section-title px-3 mt-4 mb-0 text-uppercase fw-bold opacity-50">Reportes</p>
-                </li>
-
                 {% set es_ultra_subsidios = (sql_database or '')|lower == 'hm_ultra' %}
                 {% set vacaciones_descansos_active = request.endpoint in ('reporte_vacaciones_detalle_page', 'reporte_saldo_vacaciones_page', 'reporte_saldo_vacaciones_consolidado_page', 'reporte_formato_vacaciones_page', 'reporte_descansos_medicos_detalle_page', 'reporte_subsidios_page') %}
                 {% set es_alamo_saldo_cons = (sql_database or '')|lower == 'hm_alamo' %}
                 {% set show_vacaciones_descansos = can_menu('reporte_vacaciones_detalle') or can_menu('reporte_saldo_vacaciones') or can_menu('reporte_formato_vacaciones') or can_menu('reporte_descansos_detalle') or (es_alamo_saldo_cons and can_menu('reporte_saldo_vacaciones_consolidado')) or (es_ultra_subsidios and can_menu('reporte_subsidios')) %}
+                {% set show_reportes_titulo = show_vacaciones_descansos or can_menu('reporte_planilla_vertical') or can_menu('reporte_planilla_consolidada') or can_menu('reporte_resumen_total') or can_menu('reporte_listado_pagos') or can_menu('reporte_trabajadores') or can_menu('reporte_envio_boletas') or can_menu('reporte_asignacion_conceptos') or can_menu('reporte_planilla_por_conceptos') or can_menu('reporte_planilla_anual_trabajador') or can_menu('reporte_planilla_anual_concepto') or can_menu('reporte_planilla_todas_planillas') or can_menu('reporte_consolidado_provisiones') or can_menu('reporte_promedio_liquidaciones') or can_menu('reporte_prestamos') %}
+                {% if show_reportes_titulo %}
+                <li class="py-0">
+                    <p class="sidebar-section-title px-3 mt-4 mb-0 text-uppercase fw-bold opacity-50">Reportes</p>
+                </li>
+                {% endif %}
+
                 {% if show_vacaciones_descansos %}
                 <li class="sidebar-menu-parent {{ 'active' if vacaciones_descansos_active else '' }}">
                     <a href="#submenuVacacionesDescansos"
@@ -1878,9 +1889,13 @@
                 </li>
                 {% endif %}
 
+                {% set es_alamo_boletas_masivo = (sql_database or '')|lower == 'hm_alamo' %}
+                {% set show_documentos = can_menu('generar_boletas') or (es_alamo_boletas_masivo and can_menu('generar_boletas_masivo')) or can_menu('formato_utilidades') %}
+                {% if show_documentos %}
                 <li class="py-0">
                     <p class="sidebar-section-title px-3 mt-4 mb-0 text-uppercase fw-bold opacity-50">Documentos</p>
                 </li>
+                {% endif %}
 
                 {% if can_menu('generar_boletas') %}
                 <li class="{{ 'active' if request.endpoint == 'generar_boletas_page' else '' }}">
@@ -1889,7 +1904,6 @@
                     </a>
                 </li>
                 {% endif %}
-                {% set es_alamo_boletas_masivo = (sql_database or '')|lower == 'hm_alamo' %}
                 {% if es_alamo_boletas_masivo and can_menu('generar_boletas_masivo') %}
                 <li class="{{ 'active' if request.endpoint == 'generar_boletas_masivo_page' else '' }}">
                     <a href="{{ url_for('generar_boletas_masivo_page') }}" title="Generar Boletas Masivo">

@@ -301,8 +301,8 @@ def inject_now():
         'receta_only': es_vhornac,
         'mostrar_menu_receta': es_vhornac,
         'web_admin': bool(session.get('web_admin')) if current_user.is_authenticated else False,
-        'web_access_unrestricted': bool(session.get('web_access_unrestricted', True))
-            if current_user.is_authenticated else True,
+        'web_access_unrestricted': bool(session.get('web_access_unrestricted', False))
+            if current_user.is_authenticated else False,
         'can_menu': can_menu,
         'puede_enviar_email': puede_enviar_email,
     }
@@ -328,7 +328,9 @@ def ensure_and_enforce_web_access():
     if is_receta_only_user():
         return None
 
-    if 'web_access_unrestricted' not in session:
+    # Refrescar si aún no hay perfil en sesión, o si quedó unrestricted
+    # (login anterior sin asignación / SP fallido).
+    if ('web_access_unrestricted' not in session) or bool(session.get('web_access_unrestricted')):
         _load_web_access_into_session()
 
     ep = request.endpoint

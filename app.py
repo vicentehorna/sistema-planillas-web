@@ -297,7 +297,7 @@ def inject_now():
         'es_garc': sql_db_l == 'hm_garc',
         'es_globaltec': sql_db_l == 'hm_globaltec',
         'es_zilicom': sql_db_l == 'hm_zilicom',
-        'es_configuraciones_mapping2': sql_db_l in ('hm_globaltec', 'hm_zilicom'),
+        'es_configuraciones_mapping2': sql_db_l in _CONFIGURACIONES_MAPPING2_DBS,
         'receta_only': es_vhornac,
         'mostrar_menu_receta': es_vhornac,
         'web_admin': bool(session.get('web_admin')) if current_user.is_authenticated else False,
@@ -1393,10 +1393,10 @@ def _es_cliente_zilicom():
 
 
 def _es_cliente_configuraciones_mapping2():
-    """Pantalla Configuraciones (PR_Mapping2) habilitada en globaltec y zilicom."""
+    """Pantalla Configuraciones (PR_Mapping2: préstamos + ausencias) por BD habilitada."""
     try:
         from database import get_active_database
-        return str(get_active_database() or '').strip().lower() in ('hm_globaltec', 'hm_zilicom')
+        return str(get_active_database() or '').strip().lower() in _CONFIGURACIONES_MAPPING2_DBS
     except Exception:
         return False
 
@@ -4809,6 +4809,27 @@ def _require_buscar_todos_trabajadores_json(feature='Buscar todos'):
 
 # BDs multi-compañía con Aperturar Periodos Masivo (referencia BGT).
 _APERTURAR_MASIVO_DBS = frozenset({'hm_alamo', 'hm_garc'})
+
+# Generales → Configuraciones (PR_Mapping2: préstamos + ausencias/cálculo).
+_CONFIGURACIONES_MAPPING2_DBS = frozenset({
+    'hm_aci',
+    'hm_alamo',
+    'hm_aricruz',
+    'hm_credireport',
+    'hm_cristal',
+    'hm_divisa',
+    'hm_elclan',
+    'hm_garc',
+    'hm_globaltec',
+    'hm_lumat',
+    'hm_maritima',
+    'hm_ngservicios',
+    'hm_prescription',
+    'hm_quimica',
+    'hm_servigen',
+    'hm_ultra',
+    'hm_zilicom',
+})
 
 # BDs donde el selector de compañías se filtra por SY_UserCompany (idcompany).
 _BDS_FILTRO_COMPANIAS_USERCOMPANY = frozenset({'hm_garc', 'hm_alamo'})

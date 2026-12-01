@@ -8,7 +8,7 @@
       LoanConceptUtilidades    — Utilidades
       LoanConceptGratificacion — Gratificación
 
-    Solo estructura por ahora (sin UI ni cambio de SPs).
+    Usado por Generales → Configuraciones (préstamos F/V/U/G).
 */
 IF COL_LENGTH('dbo.PR_Mapping2', 'LoanConceptFinMes') IS NULL
     ALTER TABLE dbo.PR_Mapping2 ADD LoanConceptFinMes VARCHAR(20) NULL;

@@ -1,6 +1,6 @@
 /*
     Menú Generales → Configuraciones (PR_Mapping2).
-    Disponible en hm_globaltec y hm_zilicom (préstamos + ausencias Mapping2).
+    Préstamos + ausencias/cálculo Mapping2 (todas las BD con Configuraciones habilitadas).
     Permiso: perfiles ADMIN / FlagAdmin.
     Idempotente.
 */

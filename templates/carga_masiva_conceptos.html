@@ -207,6 +207,13 @@
                     <label class="form-check-label small" for="chkTodasEmpresas">Todas</label>
                 </div>
             </div>
+            <div class="col-12 col-md-4 col-lg-2 ic-filtro-aplicar-formula">
+                <label class="form-label small fw-bold text-muted mb-1 d-block">Aplicar sobre Formula</label>
+                <div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" id="chkAplicarFormula">
+                    <label class="form-check-label small" for="chkAplicarFormula">Sí</label>
+                </div>
+            </div>
 
             <div class="col-12">
                 <div class="ic-estructura-box" id="boxEstructura">
@@ -1324,7 +1331,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
 
         const cboFrecuencia = document.getElementById('cboFrecuencia');
+        const chkAplicarFormula = document.getElementById('chkAplicarFormula');
         const frecuencia = cboFrecuencia && cboFrecuencia.value === 'P' ? 'P' : 'T';
+        const flagapplyformula = chkAplicarFormula && chkAplicarFormula.checked ? 'Y' : 'N';
         const confirmar = window.confirm(
             '¿Procesar la importación en Asignación de Conceptos?\n\n'
             + (frecuencia === 'P'
@@ -1332,6 +1341,9 @@ document.addEventListener('DOMContentLoaded', async function () {
                   + 'Si el trabajador ya tiene ese concepto como permanente desde un periodo anterior, '
                   + 'esa asignación se cerrará en el periodo previo. '
                 : 'Se registrarán conceptos temporales para el periodo seleccionado. ')
+            + (flagapplyformula === 'Y'
+                ? 'Se marcará Aplicar sobre Formula (FlagApplyFormula = Y). '
+                : '')
             + 'Si ya existen, se actualizarán.'
         );
         if (!confirmar) return;
@@ -1350,6 +1362,7 @@ document.addEventListener('DOMContentLoaded', async function () {
                 payrolltype_por_cia: modoTodasEmpresas ? payrolltypePorCia : undefined,
                 period: cboPeriodo.value.trim(),
                 frecuencia,
+                flagapplyformula,
                 conceptos: plantillaDetalle.map((ln) => ({
                     concept: ln.concept,
                     formulacode: ln.formulacode,

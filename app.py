@@ -11995,7 +11995,11 @@ def _importacion_conceptos_guardar_fila(
     conceptcurrency,
     xlastuser,
     frecuencia='T',
+    flagapplyformula='N',
 ):
+    flag = str(flagapplyformula or 'N').strip().upper()[:1] or 'N'
+    if flag not in ('Y', 'N'):
+        flag = 'N'
     cursor.execute(
         "EXEC sp_pr_guardarasignacionconcepto_web "
         "@modo=?, @par_company=?, @par_person=?, @par_concept=?, @par_payrolltype=?, "
@@ -12012,7 +12016,7 @@ def _importacion_conceptos_guardar_fila(
             None if frecuencia == 'P' else period,
             conceptvalue,
             conceptcurrency,
-            'N',
+            flag,
             frecuencia,
             xlastuser,
         ),
@@ -12416,6 +12420,14 @@ def api_importacion_conceptos_procesar():
     frecuencia = str(body.get('frecuencia') or 'T').strip().upper()
     if frecuencia not in ('T', 'P') or not _importacion_frecuencia_habilitada():
         frecuencia = 'T'
+    flagapplyformula = str(
+        body.get('flagapplyformula')
+        or body.get('aplicar_formula')
+        or body.get('aplicar_sobre_formula')
+        or 'N'
+    ).strip().upper()[:1] or 'N'
+    if flagapplyformula not in ('Y', 'N'):
+        flagapplyformula = 'N'
 
     # Validación preliminar sin cursor; el armado final de pares se hace con BD.
     todas_flag = str(body.get('todas_empresas') or body.get('todas') or 'N').strip().upper() in (
@@ -12588,6 +12600,7 @@ def api_importacion_conceptos_procesar():
                         conceptcurrency=meta.get('conceptcurrency') or 'LO',
                         xlastuser=xlastuser,
                         frecuencia=frecuencia,
+                        flagapplyformula=flagapplyformula,
                     )
                     conn.commit()
                     ok_conceptos += 1

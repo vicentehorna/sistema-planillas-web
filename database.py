@@ -2056,10 +2056,84 @@ def get_listado_generar_boletas(company, payrolltype, processtype, period, perso
         nombre_val = nombre_val or None
         repunit_val = str(repunit or '0').strip() or '0'
         costcenter_val = str(costcenter or '0').strip() or '0'
-        cursor.execute(
-            "EXEC sp_pr_listadogenerarboletas_web @cia=?, @payrolltype=?, @processtype=?, @period=?, @person=?, @nombre=?, @repunit=?, @costcenter=?",
-            (company, payrolltype, processtype, period, person_val, nombre_val, repunit_val, costcenter_val)
+        exec_sql = (
+            "EXEC sp_pr_listadogenerarboletas_web @cia=?, @payrolltype=?, @processtype=?, "
+            "@period=?, @person=?, @nombre=?, @repunit=?, @costcenter=?"
         )
+        exec_params = (
+            company, payrolltype, processtype, period,
+            person_val, nombre_val, repunit_val, costcenter_val,
+        )
+        fallback_sql = (
+            "SELECT "
+            "  PR_EmployeePayRoll.Person AS person, "
+            "  SY_Person.Name AS nombre, "
+            "  PR_EmployeePayRoll.entrydate AS fechaingreso, "
+            "  PR_EmployeePayRoll.ceasedate AS fechacese, "
+            "  SY_Person.EMail AS email, "
+            "  ISNULL(SY_Person.Sex, 0) AS sex "
+            "FROM PR_EmployeePayRoll "
+            "INNER JOIN SY_Person "
+            "  ON PR_EmployeePayRoll.Person = SY_Person.Person "
+            "LEFT JOIN PR_Employee E "
+            "  ON E.Company = PR_EmployeePayRoll.Company "
+            " AND E.Person = PR_EmployeePayRoll.Person "
+            " AND E.PayRollType = PR_EmployeePayRoll.PayRollType "
+            "WHERE PR_EmployeePayRoll.Company = ? "
+            "  AND PR_EmployeePayRoll.PayRollType = ? "
+            "  AND PR_EmployeePayRoll.ProcessType = ? "
+            "  AND PR_EmployeePayRoll.PRPeriod = ? "
+            "  AND (? = '0' OR PR_EmployeePayRoll.Person = ?) "
+            "  AND (? IS NULL OR SY_Person.Name LIKE '%' + ? + '%') "
+            "  AND (? = '0' OR SY_Person.ReplicationUnit = ?) "
+            "  AND (? = '0' OR LTRIM(RTRIM(ISNULL(E.CostCenter, ''))) = ?) "
+            "  AND ( "
+            "        NOT EXISTS ( "
+            "            SELECT 1 FROM PR_ProcessType pt "
+            "            WHERE pt.ProcessType = ? "
+            "              AND ( "
+            "                    LTRIM(RTRIM(pt.ShortName)) = 'VACACIONES' "
+            "                 OR LTRIM(RTRIM(pt.Description)) = 'VACACIONES' "
+            "              ) "
+            "        ) "
+            "        OR EXISTS ( "
+            "            SELECT 1 FROM PR_VacationDetail vd "
+            "            WHERE vd.Company = PR_EmployeePayRoll.Company "
+            "              AND vd.Person = PR_EmployeePayRoll.Person "
+            "              AND LTRIM(RTRIM(vd.PRPeriod)) = LTRIM(RTRIM(?)) "
+            "              AND UPPER(LTRIM(RTRIM(ISNULL(vd.VacationType, '')))) IN ('D', 'V') "
+            "        ) "
+            "  ) "
+            "ORDER BY 2"
+        )
+        fallback_params = (
+            company, payrolltype, processtype, period,
+            person_val, person_val,
+            nombre_val, nombre_val,
+            repunit_val, repunit_val,
+            costcenter_val, costcenter_val,
+            processtype, period,
+        )
+        is_sgp = str(get_active_database() or '').strip().lower() == 'hm_sgp'
+        executed = False
+        if is_sgp:
+            try:
+                # SPs recreados en schema web (owner=web) para poder EXEC
+                cursor.execute(
+                    exec_sql.replace('EXEC sp_pr_', 'EXEC web.sp_pr_', 1),
+                    exec_params,
+                )
+                executed = True
+            except Exception:
+                executed = False
+        if not executed and not is_sgp:
+            try:
+                cursor.execute(exec_sql, exec_params)
+                executed = True
+            except Exception:
+                executed = False
+        if not executed:
+            cursor.execute(fallback_sql, fallback_params)
         columns = [column[0] for column in cursor.description]
         results = [dict(zip(columns, row)) for row in cursor.fetchall()]
         cursor.close()

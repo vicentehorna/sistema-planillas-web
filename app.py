@@ -353,8 +353,15 @@ def ensure_and_enforce_web_access():
     if path.startswith('/api/'):
         return jsonify({"error": "No tiene permiso para esta opción."}), 403
 
-    flash('No tiene permiso para acceder a esa opción.', 'warning')
     target = first_allowed_endpoint(session)
+    # Dashboard/home: redirección silenciosa (usuarios solo-boletas no tienen Alertas).
+    if ep in ('dashboard',) or path.rstrip('/') in ('', '/dashboard'):
+        try:
+            return redirect(url_for(target))
+        except Exception:
+            return redirect(url_for('generar_boletas_page'))
+
+    flash('No tiene permiso para acceder a esa opción.', 'warning')
     try:
         return redirect(url_for(target))
     except Exception:
@@ -1961,11 +1968,10 @@ def _listar_trabajadores_proceso(cia, payroll_type, processtype, period, person=
         cursor = conn.cursor()
         repunit_val = str(repunit or '0').strip() or '0'
         costcenter_val = str(costcenter or '0').strip() or '0'
-        cursor.execute(
-            'EXEC sp_pr_listadogenerarboletas_web @cia=?, @payrolltype=?, @processtype=?, @period=?, @person=?, @nombre=?, @repunit=?, @costcenter=?',
-            (cia, payroll_type, processtype, period, person, nombre, repunit_val, costcenter_val),
+        rows = _listado_generar_boletas_rows(
+            cursor, cia, payroll_type, processtype, period, person, nombre,
+            repunit_val, costcenter_val,
         )
-        rows = _dicts_first_nonempty_resultset(cursor)
         trabajadores = []
         for r in rows:
             fi = _jsonable_value(r.get('fechaingreso'))
@@ -5946,8 +5952,44 @@ def _generar_pdf_fallback_basico(meta):
     return pdf
 
 
+def _es_bd_sin_exec_sps():
+    """hm_sgp: el login SQL no EXECUTE SPs de dbo; usar schema web o SQL directo."""
+    try:
+        from database import get_active_database
+        return str(get_active_database() or '').strip().lower() == 'hm_sgp'
+    except Exception:
+        return False
+
+
+def _qualify_exec_for_sgp(exec_sql):
+    """En hm_sgp reescribe EXEC sp_x / EXEC dbo.sp_x → EXEC web.sp_x."""
+    sql = str(exec_sql or '')
+    if not sql:
+        return sql
+    m = re.match(
+        r'^(\s*EXEC(?:UTE)?\s+)((?:\[?dbo\]?\.)?)(.+)$',
+        sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if not m:
+        return sql
+    prefix, rest = m.group(1), m.group(3).lstrip()
+    if re.match(r'^\[?web\]?\.', rest, flags=re.IGNORECASE):
+        return sql
+    return f'{prefix}web.{rest}'
+
+
 def _exec_sp_rows_dicts(cursor, sql, params):
-    cursor.execute(sql, params)
+    # hm_sgp: SPs de boletas/selectores viven en schema web (owner=web).
+    if _es_bd_sin_exec_sps():
+        sql = _qualify_exec_for_sgp(sql)
+        try:
+            cursor.execute(sql, params)
+        except Exception:
+            # reintento dbo por si el SP aún no está en web
+            cursor.execute(re.sub(r'(?i)\bEXEC(?:UTE)?\s+web\.', 'EXEC ', sql, count=1), params)
+    else:
+        cursor.execute(sql, params)
     cols, rows = _fetch_first_nonempty_resultset(cursor)
     if not rows:
         return []
@@ -32508,11 +32550,9 @@ def get_lista_boletas():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute(
-            'EXEC sp_pr_listadogenerarboletas_web @cia=?, @payrolltype=?, @processtype=?, @period=?, @person=?, @nombre=?, @repunit=?, @costcenter=?',
-            (cia, payroll_type, processtype, period, person, nombre, repunit, costcenter),
+        rows = _listado_generar_boletas_rows(
+            cursor, cia, payroll_type, processtype, period, person, nombre, repunit, costcenter,
         )
-        rows = _dicts_first_nonempty_resultset(cursor)
         fechas_envio = get_fechas_envio_boletas(cursor, cia, payroll_type, processtype, period) if rows else {}
         confirmaciones = (
             get_confirmaciones_boletas(cursor, cia, payroll_type, processtype, period)
@@ -32539,11 +32579,9 @@ def get_lista_boletas():
 
         advertencia = None
         if not trabajadores and repunit != '0':
-            cursor.execute(
-                'EXEC sp_pr_listadogenerarboletas_web @cia=?, @payrolltype=?, @processtype=?, @period=?, @person=?, @nombre=?, @repunit=?, @costcenter=?',
-                (cia, payroll_type, processtype, period, person, nombre, '0', costcenter),
+            alt_rows = _listado_generar_boletas_rows(
+                cursor, cia, payroll_type, processtype, period, person, nombre, '0', costcenter,
             )
-            alt_rows = _dicts_first_nonempty_resultset(cursor)
             if alt_rows:
                 advertencia = (
                     'No hay trabajadores en la unidad seleccionada. '
@@ -33517,6 +33555,106 @@ def api_alertas_liquidacion_cese_pendiente():
 # ==========================================
 
 
+def _cursor_exec_or_sql(cursor, exec_sql, exec_params=None, fallback_sql=None, fallback_params=None):
+    """Intenta EXEC (en hm_sgp vía schema web); si falla, SQL directo."""
+    exec_params = exec_params if exec_params is not None else []
+    attempts = [exec_sql]
+    if _es_bd_sin_exec_sps():
+        attempts = [_qualify_exec_for_sgp(exec_sql), exec_sql]
+    last_err = None
+    for sql in attempts:
+        try:
+            if exec_params:
+                cursor.execute(sql, exec_params)
+            else:
+                cursor.execute(sql)
+            return
+        except Exception as e:
+            last_err = e
+            continue
+    if fallback_sql:
+        logging.warning("selector EXEC falló; uso SQL directo: %s", exec_sql)
+        if fallback_params:
+            cursor.execute(fallback_sql, fallback_params)
+        else:
+            cursor.execute(fallback_sql)
+        return
+    if last_err:
+        raise last_err
+    raise RuntimeError('Sin fallback SQL para selector')
+
+
+_LISTADO_BOLETAS_SQL = (
+    "SELECT "
+    "  PR_EmployeePayRoll.Person AS person, "
+    "  SY_Person.Name AS nombre, "
+    "  PR_EmployeePayRoll.entrydate AS fechaingreso, "
+    "  PR_EmployeePayRoll.ceasedate AS fechacese, "
+    "  SY_Person.EMail AS email, "
+    "  ISNULL(SY_Person.Sex, 0) AS sex "
+    "FROM PR_EmployeePayRoll "
+    "INNER JOIN SY_Person "
+    "  ON PR_EmployeePayRoll.Person = SY_Person.Person "
+    "LEFT JOIN PR_Employee E "
+    "  ON E.Company = PR_EmployeePayRoll.Company "
+    " AND E.Person = PR_EmployeePayRoll.Person "
+    " AND E.PayRollType = PR_EmployeePayRoll.PayRollType "
+    "WHERE PR_EmployeePayRoll.Company = ? "
+    "  AND PR_EmployeePayRoll.PayRollType = ? "
+    "  AND PR_EmployeePayRoll.ProcessType = ? "
+    "  AND PR_EmployeePayRoll.PRPeriod = ? "
+    "  AND (? = '0' OR PR_EmployeePayRoll.Person = ?) "
+    "  AND (? IS NULL OR SY_Person.Name LIKE '%' + ? + '%') "
+    "  AND (? = '0' OR SY_Person.ReplicationUnit = ?) "
+    "  AND (? = '0' OR LTRIM(RTRIM(ISNULL(E.CostCenter, ''))) = ?) "
+    "  AND ( "
+    "        NOT EXISTS ( "
+    "            SELECT 1 FROM PR_ProcessType pt "
+    "            WHERE pt.ProcessType = ? "
+    "              AND ( "
+    "                    LTRIM(RTRIM(pt.ShortName)) = 'VACACIONES' "
+    "                 OR LTRIM(RTRIM(pt.Description)) = 'VACACIONES' "
+    "              ) "
+    "        ) "
+    "        OR EXISTS ( "
+    "            SELECT 1 FROM PR_VacationDetail vd "
+    "            WHERE vd.Company = PR_EmployeePayRoll.Company "
+    "              AND vd.Person = PR_EmployeePayRoll.Person "
+    "              AND LTRIM(RTRIM(vd.PRPeriod)) = LTRIM(RTRIM(?)) "
+    "              AND UPPER(LTRIM(RTRIM(ISNULL(vd.VacationType, '')))) IN ('D', 'V') "
+    "        ) "
+    "  ) "
+    "ORDER BY 2"
+)
+
+
+def _listado_generar_boletas_rows(
+    cursor, cia, payroll_type, processtype, period, person='0', nombre=None,
+    repunit='0', costcenter='0',
+):
+    """Listado boletas vía SP o SQL directo (hm_sgp sin EXECUTE)."""
+    person = str(person or '0').strip() or '0'
+    repunit = str(repunit or '0').strip() or '0'
+    costcenter = str(costcenter or '0').strip() or '0'
+    nombre = (str(nombre).strip() if nombre is not None else '') or None
+    _cursor_exec_or_sql(
+        cursor,
+        'EXEC sp_pr_listadogenerarboletas_web @cia=?, @payrolltype=?, @processtype=?, '
+        '@period=?, @person=?, @nombre=?, @repunit=?, @costcenter=?',
+        (cia, payroll_type, processtype, period, person, nombre, repunit, costcenter),
+        fallback_sql=_LISTADO_BOLETAS_SQL,
+        fallback_params=(
+            cia, payroll_type, processtype, period,
+            person, person,
+            nombre, nombre,
+            repunit, repunit,
+            costcenter, costcenter,
+            processtype, period,
+        ),
+    )
+    return _dicts_first_nonempty_resultset(cursor)
+
+
 @app.route('/api/selectores/companias')
 @login_required
 def api_companias():
@@ -33528,7 +33666,16 @@ def api_companias():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("EXEC sp_pr_selectorcompanias_web")
+        _cursor_exec_or_sql(
+            cursor,
+            "EXEC sp_pr_selectorcompanias_web",
+            fallback_sql=(
+                "SELECT Company, description, CAST('Y' AS VARCHAR(1)) AS FlagSendEmail "
+                "FROM SY_Company (NOLOCK) "
+                "WHERE UPPER(LTRIM(RTRIM(ISNULL([status], '')))) = 'A' "
+                "ORDER BY description ASC"
+            ),
+        )
         col_names = [str(c[0]).strip().lower() for c in (cursor.description or [])]
         rows = cursor.fetchall()
         raw_flag = str(request.args.get('filtro_usuario') or '').strip().lower()
@@ -33670,7 +33817,16 @@ def api_unidades():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("EXEC sp_pr_selectorunidades_web")
+        _cursor_exec_or_sql(
+            cursor,
+            "EXEC sp_pr_selectorunidades_web",
+            fallback_sql=(
+                "SELECT ReplicationUnit AS replicationunit, Description AS description "
+                "FROM SY_ReplicationUnit (NOLOCK) "
+                "WHERE ISNULL(status,'A') = 'A' "
+                "ORDER BY Description ASC"
+            ),
+        )
         col_names = [str(c[0]).strip() for c in (cursor.description or [])]
         rows = cursor.fetchall()
         data = []
@@ -34231,9 +34387,19 @@ def api_planillas():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("EXEC sp_pr_selectorplanillas_web @cia=?", (cia,))
+        _cursor_exec_or_sql(
+            cursor,
+            "EXEC sp_pr_selectorplanillas_web @cia=?",
+            (cia,),
+            fallback_sql=(
+                "SELECT PayRollType AS payrolltype, Description AS tipoplanilla "
+                "FROM PR_PayRollType (NOLOCK) WHERE Company = ? ORDER BY Description ASC"
+            ),
+            fallback_params=(cia,),
+        )
         rows = cursor.fetchall()
-        data = [{"id": r.payrolltype, "text": r.tipoplanilla} for r in rows]
+        data = [{"id": r.payrolltype if hasattr(r, 'payrolltype') else r[0],
+                 "text": r.tipoplanilla if hasattr(r, 'tipoplanilla') else r[1]} for r in rows]
         return jsonify(data)
     except Exception:
         logging.exception("api_planillas")
@@ -34473,12 +34639,23 @@ def api_procesos():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute(
+        _cursor_exec_or_sql(
+            cursor,
             "EXEC sp_pr_selectorprocesos_web @cia=?, @payrolltype=?",
             (cia, payrolltype),
+            fallback_sql=(
+                "SELECT PTP.ProcessType AS processtype, PT.Description AS proceso "
+                "FROM PR_PayRollTypeProcess PTP (NOLOCK) "
+                "INNER JOIN PR_ProcessType PT (NOLOCK) "
+                "  ON PTP.ProcessType = PT.ProcessType AND PTP.Company = PT.Company "
+                "WHERE PTP.Company = ? AND PTP.PayRollType = ? "
+                "ORDER BY PT.Description ASC"
+            ),
+            fallback_params=(cia, payrolltype),
         )
         rows = cursor.fetchall()
-        data = [{"id": r.processtype, "text": r.proceso} for r in rows]
+        data = [{"id": r.processtype if hasattr(r, 'processtype') else r[0],
+                 "text": r.proceso if hasattr(r, 'proceso') else r[1]} for r in rows]
         return jsonify(data)
     except Exception:
         logging.exception("api_procesos")
@@ -34504,12 +34681,24 @@ def api_periodos():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute(
+        _cursor_exec_or_sql(
+            cursor,
             "EXEC sp_pr_selectorperiodos_web @cia=?, @payrolltype=?, @processtype=?",
             (cia, payrolltype, processtype),
+            fallback_sql=(
+                "SELECT PC.PRPeriod AS period, "
+                "SUBSTRING(PC.PRPeriod, 1, 4) + '-' + SUBSTRING(PC.PRPeriod, 5, 2) + '-' "
+                "+ SUBSTRING(PC.PRPeriod, 7, 2) AS periodo "
+                "FROM PR_ProcessControl PC (NOLOCK) "
+                "WHERE PC.Status IN ('A', 'C', 'G') "
+                "  AND PC.Company = ? AND PC.PayRollType = ? AND PC.ProcessType = ? "
+                "ORDER BY PC.PRPeriod DESC"
+            ),
+            fallback_params=(cia, payrolltype, processtype),
         )
         rows = cursor.fetchall()
-        data = [{"id": r.period, "text": r.periodo} for r in rows]
+        data = [{"id": r.period if hasattr(r, 'period') else r[0],
+                 "text": r.periodo if hasattr(r, 'periodo') else r[1]} for r in rows]
         return jsonify(data)
     except Exception:
         logging.exception("api_periodos")
@@ -35414,7 +35603,45 @@ def api_selector_position():
 @login_required
 def api_selector_costcenter():
     """sp_pr_selectorcostcenter_web @cia → id, text"""
-    return jsonify(_api_selector_id_text('sp_pr_selectorcostcenter_web', request.args.get('cia')))
+    cia = str(request.args.get('cia') or '').strip()
+    if not cia:
+        return jsonify([])
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        _cursor_exec_or_sql(
+            cursor,
+            "EXEC sp_pr_selectorcostcenter_web @cia=?",
+            (cia,),
+            fallback_sql=(
+                "SELECT LTRIM(RTRIM(cc.CostCenter)) AS id, "
+                "LTRIM(RTRIM(COALESCE(NULLIF(cc.Description,''), NULLIF(cc.Name,''), cc.CostCenter))) AS text "
+                "FROM AC_CostCenter cc (NOLOCK) "
+                "WHERE LTRIM(RTRIM(cc.Company)) = ? "
+                "  AND UPPER(LTRIM(RTRIM(ISNULL(cc.Status, 'A')))) IN ('A', '') "
+                "ORDER BY text ASC, id ASC"
+            ),
+            fallback_params=(cia,),
+        )
+        col_names = [str(c[0]).strip().lower() for c in (cursor.description or [])]
+        data = []
+        for row in cursor.fetchall():
+            rd = {col_names[i]: row[i] for i in range(len(col_names))}
+            iid = str(rd.get('id') or '').strip()
+            text = str(rd.get('text') or '').strip()
+            if iid:
+                data.append({"id": iid, "text": text or iid})
+        return jsonify(data)
+    except Exception:
+        logging.exception("api_selector_costcenter")
+        return jsonify([])
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 @app.route('/api/selectores/accountprofile')

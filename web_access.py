@@ -355,7 +355,7 @@ ALWAYS_ALLOWED_ENDPOINTS = {
     'login',
     'logout',
     'change_password',
-    'api_selectores_companias',
+    'api_companias',
 }
 
 

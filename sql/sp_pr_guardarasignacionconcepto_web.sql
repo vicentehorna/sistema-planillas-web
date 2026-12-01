@@ -227,9 +227,13 @@ BEGIN
     END
     ELSE
     BEGIN
-        IF @par_costcenter = ''
-            SET @par_costcenter = @costcenter;
-
+        /*
+          CostCenter es parte de la clave primaria de PR_EmployeeConcept.
+          NO sustituir vacío por el CC actual del trabajador: filas creadas
+          por T-Registro / alta sin CC quedan con CostCenter = '' y fallaría
+          el UPDATE al pasar de permanente a temporal (u otras ediciones).
+          Si el cliente no envía CC, intentar primero '', luego el del trabajador.
+        */
         IF NOT EXISTS (
             SELECT 1 FROM PR_EmployeeConcept ec
             WHERE ec.Person = @par_person
@@ -237,11 +241,26 @@ BEGIN
               AND ec.Concept = @par_concept
               AND ec.PayRollType = @par_payrolltype
               AND ec.PRPeriodStart = @par_prperiodstart
-              AND ec.CostCenter = @par_costcenter
+              AND ISNULL(LTRIM(RTRIM(ec.CostCenter)), '') = @par_costcenter
         )
         BEGIN
-            RAISERROR('No se encontró la asignación a actualizar.', 16, 1);
-            RETURN;
+            IF @par_costcenter = ''
+               AND @costcenter <> ''
+               AND EXISTS (
+                    SELECT 1 FROM PR_EmployeeConcept ec
+                    WHERE ec.Person = @par_person
+                      AND ec.Company = @par_company
+                      AND ec.Concept = @par_concept
+                      AND ec.PayRollType = @par_payrolltype
+                      AND ec.PRPeriodStart = @par_prperiodstart
+                      AND ISNULL(LTRIM(RTRIM(ec.CostCenter)), '') = @costcenter
+               )
+                SET @par_costcenter = @costcenter;
+            ELSE
+            BEGIN
+                RAISERROR('No se encontró la asignación a actualizar.', 16, 1);
+                RETURN;
+            END
         END
 
         IF @par_conceptcurrency = 'LO'
@@ -275,7 +294,7 @@ BEGIN
           AND Concept = @par_concept
           AND PayRollType = @par_payrolltype
           AND PRPeriodStart = @par_prperiodstart
-          AND CostCenter = @par_costcenter;
+          AND ISNULL(LTRIM(RTRIM(CostCenter)), '') = @par_costcenter;
     END
 END
 GO

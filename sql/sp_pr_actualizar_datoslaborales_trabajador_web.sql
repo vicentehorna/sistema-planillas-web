@@ -343,21 +343,54 @@ BEGIN
                             ORDER BY p.PRPeriod DESC;
                     END;
 
-                    IF @period_rem IS NOT NULL
-                        INSERT INTO PR_EmployeeConcept (
-                            Person, Company, Concept, PayRollType, PRPeriodStart, CostCenter,
-                            PRPeriodEnd, ConceptValue, Application, ConceptCurrency, Comments,
-                            FlagApplyFormula, FlagFrecuencyType, ReplicationUnit,
-                            XLastUser, XLastDate, ConceptValueLo, ConceptValueEx, ExchangeRate,
-                            CostCenterCode, Project, ProjectCode, PercentageDistribution, FlagCopy
+                    /* Al inactivar no crear permanentes nuevos (se cierran luego y
+                       pueden chocar PK con temporales ya cerrados del mismo periodo). */
+                    IF @period_rem IS NOT NULL AND @status <> 'Y'
+                    BEGIN
+                        IF EXISTS (
+                            SELECT 1
+                            FROM PR_EmployeeConcept ec (NOLOCK)
+                            WHERE ec.Company = @cia
+                              AND ec.Person = @person
+                              AND ec.Concept = @concept_rembasica
+                              AND ec.PayRollType = @payroll_rem
+                              AND ec.PRPeriodStart = @period_rem
+                              AND ISNULL(LTRIM(RTRIM(ec.CostCenter)), '') = ISNULL(LTRIM(RTRIM(@cc_rem)), '')
                         )
-                        VALUES (
-                            @person, @cia, @concept_rembasica, @payroll_rem, @period_rem, @cc_rem,
-                            NULL, @rembasica, NULL, 'LO', NULL,
-                            'N', 'P', @rep_rem,
-                            NULLIF(LTRIM(RTRIM(@xlastuser)), ''), GETDATE(), @rembasica, 0, 0,
-                            @ccname_rem, '', '', 'A', NULL
-                        );
+                        BEGIN
+                            UPDATE PR_EmployeeConcept
+                            SET FlagFrecuencyType = 'P',
+                                PRPeriodEnd = NULL,
+                                ConceptValue = @rembasica,
+                                ConceptValueLo = @rembasica,
+                                ConceptValueEx = 0,
+                                CostCenter = @cc_rem,
+                                CostCenterCode = @ccname_rem,
+                                XLastUser = NULLIF(LTRIM(RTRIM(@xlastuser)), ''),
+                                XLastDate = GETDATE()
+                            WHERE Company = @cia
+                              AND Person = @person
+                              AND Concept = @concept_rembasica
+                              AND PayRollType = @payroll_rem
+                              AND PRPeriodStart = @period_rem
+                              AND ISNULL(LTRIM(RTRIM(CostCenter)), '') = ISNULL(LTRIM(RTRIM(@cc_rem)), '');
+                        END
+                        ELSE
+                            INSERT INTO PR_EmployeeConcept (
+                                Person, Company, Concept, PayRollType, PRPeriodStart, CostCenter,
+                                PRPeriodEnd, ConceptValue, Application, ConceptCurrency, Comments,
+                                FlagApplyFormula, FlagFrecuencyType, ReplicationUnit,
+                                XLastUser, XLastDate, ConceptValueLo, ConceptValueEx, ExchangeRate,
+                                CostCenterCode, Project, ProjectCode, PercentageDistribution, FlagCopy
+                            )
+                            VALUES (
+                                @person, @cia, @concept_rembasica, @payroll_rem, @period_rem, @cc_rem,
+                                NULL, @rembasica, NULL, 'LO', NULL,
+                                'N', 'P', @rep_rem,
+                                NULLIF(LTRIM(RTRIM(@xlastuser)), ''), GETDATE(), @rembasica, 0, 0,
+                                @ccname_rem, '', '', 'A', NULL
+                            );
+                    END
                 END
             END
         END
@@ -409,7 +442,7 @@ BEGIN
                 WHERE p.Person = @person;
 
                 IF @payroll_sync IS NOT NULL
-                   AND NOT EXISTS (
+                   AND EXISTS (
                         SELECT 1
                         FROM PR_EmployeeConcept ec (NOLOCK)
                         WHERE ec.Company = @cia
@@ -419,6 +452,24 @@ BEGIN
                           AND ec.FlagFrecuencyType = 'P'
                           AND ec.PRPeriodEnd IS NULL
                    )
+                BEGIN
+                    UPDATE PR_EmployeeConcept
+                    SET ConceptValue = 1,
+                        ConceptValueLo = 1,
+                        ConceptValueEx = 0,
+                        XLastUser = NULLIF(LTRIM(RTRIM(@xlastuser)), ''),
+                        XLastDate = GETDATE()
+                    WHERE Company = @cia
+                      AND Person = @person
+                      AND Concept = @concept_flag_asig
+                      AND PayRollType = @payroll_sync
+                      AND FlagFrecuencyType = 'P'
+                      AND PRPeriodEnd IS NULL
+                      AND ISNULL(ConceptValue, 0) <> 1;
+                END
+                /* Al inactivar no recrear permanente: suele existir ya como temporal
+                   con la misma PK (periodo ingreso + CC) tras un cierre previo. */
+                ELSE IF @payroll_sync IS NOT NULL AND @status <> 'Y'
                 BEGIN
                     IF @entry_sync IS NOT NULL
                     BEGIN
@@ -446,36 +497,51 @@ BEGIN
                     END;
 
                     IF @period_sync IS NOT NULL
-                        INSERT INTO PR_EmployeeConcept (
-                            Person, Company, Concept, PayRollType, PRPeriodStart, CostCenter,
-                            PRPeriodEnd, ConceptValue, Application, ConceptCurrency, Comments,
-                            FlagApplyFormula, FlagFrecuencyType, ReplicationUnit,
-                            XLastUser, XLastDate, ConceptValueLo, ConceptValueEx, ExchangeRate,
-                            CostCenterCode, Project, ProjectCode, PercentageDistribution, FlagCopy
+                    BEGIN
+                        IF EXISTS (
+                            SELECT 1
+                            FROM PR_EmployeeConcept ec (NOLOCK)
+                            WHERE ec.Company = @cia
+                              AND ec.Person = @person
+                              AND ec.Concept = @concept_flag_asig
+                              AND ec.PayRollType = @payroll_sync
+                              AND ec.PRPeriodStart = @period_sync
+                              AND ISNULL(LTRIM(RTRIM(ec.CostCenter)), '') = ISNULL(LTRIM(RTRIM(@cc_sync)), '')
                         )
-                        VALUES (
-                            @person, @cia, @concept_flag_asig, @payroll_sync, @period_sync, @cc_sync,
-                            NULL, 1, NULL, 'LO', NULL,
-                            'N', 'P', @rep_sync,
-                            NULLIF(LTRIM(RTRIM(@xlastuser)), ''), GETDATE(), 1, 0, 0,
-                            @ccname_sync, '', '', 'A', NULL
-                        );
-                END
-                ELSE IF @payroll_sync IS NOT NULL
-                BEGIN
-                    UPDATE PR_EmployeeConcept
-                    SET ConceptValue = 1,
-                        ConceptValueLo = 1,
-                        ConceptValueEx = 0,
-                        XLastUser = NULLIF(LTRIM(RTRIM(@xlastuser)), ''),
-                        XLastDate = GETDATE()
-                    WHERE Company = @cia
-                      AND Person = @person
-                      AND Concept = @concept_flag_asig
-                      AND PayRollType = @payroll_sync
-                      AND FlagFrecuencyType = 'P'
-                      AND PRPeriodEnd IS NULL
-                      AND ISNULL(ConceptValue, 0) <> 1;
+                        BEGIN
+                            UPDATE PR_EmployeeConcept
+                            SET FlagFrecuencyType = 'P',
+                                PRPeriodEnd = NULL,
+                                ConceptValue = 1,
+                                ConceptValueLo = 1,
+                                ConceptValueEx = 0,
+                                CostCenter = @cc_sync,
+                                CostCenterCode = @ccname_sync,
+                                XLastUser = NULLIF(LTRIM(RTRIM(@xlastuser)), ''),
+                                XLastDate = GETDATE()
+                            WHERE Company = @cia
+                              AND Person = @person
+                              AND Concept = @concept_flag_asig
+                              AND PayRollType = @payroll_sync
+                              AND PRPeriodStart = @period_sync
+                              AND ISNULL(LTRIM(RTRIM(CostCenter)), '') = ISNULL(LTRIM(RTRIM(@cc_sync)), '');
+                        END
+                        ELSE
+                            INSERT INTO PR_EmployeeConcept (
+                                Person, Company, Concept, PayRollType, PRPeriodStart, CostCenter,
+                                PRPeriodEnd, ConceptValue, Application, ConceptCurrency, Comments,
+                                FlagApplyFormula, FlagFrecuencyType, ReplicationUnit,
+                                XLastUser, XLastDate, ConceptValueLo, ConceptValueEx, ExchangeRate,
+                                CostCenterCode, Project, ProjectCode, PercentageDistribution, FlagCopy
+                            )
+                            VALUES (
+                                @person, @cia, @concept_flag_asig, @payroll_sync, @period_sync, @cc_sync,
+                                NULL, 1, NULL, 'LO', NULL,
+                                'N', 'P', @rep_sync,
+                                NULLIF(LTRIM(RTRIM(@xlastuser)), ''), GETDATE(), 1, 0, 0,
+                                @ccname_sync, '', '', 'A', NULL
+                            );
+                    END
                 END
             END
         END

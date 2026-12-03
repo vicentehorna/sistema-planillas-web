@@ -1706,7 +1706,7 @@
                 {% set vacaciones_descansos_active = request.endpoint in ('reporte_vacaciones_detalle_page', 'reporte_saldo_vacaciones_page', 'reporte_saldo_vacaciones_consolidado_page', 'reporte_formato_vacaciones_page', 'reporte_descansos_medicos_detalle_page', 'reporte_subsidios_page') %}
                 {% set es_alamo_saldo_cons = (sql_database or '')|lower == 'hm_alamo' %}
                 {% set show_vacaciones_descansos = can_menu('reporte_vacaciones_detalle') or can_menu('reporte_saldo_vacaciones') or can_menu('reporte_formato_vacaciones') or can_menu('reporte_descansos_detalle') or (es_alamo_saldo_cons and can_menu('reporte_saldo_vacaciones_consolidado')) or (es_ultra_subsidios and can_menu('reporte_subsidios')) %}
-                {% set show_reportes_titulo = show_vacaciones_descansos or can_menu('reporte_planilla_vertical') or can_menu('reporte_planilla_consolidada') or can_menu('reporte_resumen_total') or can_menu('reporte_listado_pagos') or can_menu('reporte_trabajadores') or can_menu('reporte_envio_boletas') or can_menu('reporte_asignacion_conceptos') or can_menu('reporte_planilla_por_conceptos') or can_menu('reporte_planilla_anual_trabajador') or can_menu('reporte_planilla_anual_concepto') or can_menu('reporte_planilla_todas_planillas') or can_menu('reporte_consolidado_provisiones') or can_menu('reporte_promedio_liquidaciones') or can_menu('reporte_prestamos') %}
+                {% set show_reportes_titulo = show_vacaciones_descansos or can_menu('reporte_planilla_vertical') or can_menu('reporte_planilla_consolidada') or can_menu('reporte_resumen_total') or can_menu('reporte_listado_pagos') or can_menu('reporte_trabajadores') or can_menu('reporte_trabajadores_masivo') or can_menu('reporte_envio_boletas') or can_menu('reporte_asignacion_conceptos') or can_menu('reporte_planilla_por_conceptos') or can_menu('reporte_planilla_anual_trabajador') or can_menu('reporte_planilla_anual_concepto') or can_menu('reporte_planilla_todas_planillas') or can_menu('reporte_consolidado_provisiones') or can_menu('reporte_promedio_liquidaciones') or can_menu('reporte_prestamos') %}
                 {% if show_reportes_titulo %}
                 <li class="py-0">
                     <p class="sidebar-section-title px-3 mt-4 mb-0 text-uppercase fw-bold opacity-50">Reportes</p>
@@ -1773,8 +1773,8 @@
 
                 {% set es_divisa_reportes = (sql_database or '')|lower == 'hm_divisa' %}
                 {% set es_alamo_planilla_cons = (sql_database or '')|lower == 'hm_alamo' %}
-                {% set planillas_reportes_active = request.endpoint in ('reporte_resumen_total', 'reporte_planilla_vertical_page', 'reporte_planilla_consolidada_page', 'reporte_asignacion_conceptos_page', 'reporte_planilla_todas_planillas_page', 'reporte_consolidado_provisiones_page', 'reporte_listado_pagos_page', 'reporte_liquidaciones', 'reporte_planilla_por_conceptos_page', 'reporte_planilla_anual_trabajador_page', 'reporte_planilla_anual_concepto_page', 'reporte_trabajadores_page', 'reporte_envio_boletas_page', 'reporte_contratistas_page') %}
-                {% set show_planillas_reportes = can_menu('reporte_resumen_total') or can_menu('reporte_planilla_vertical') or (es_alamo_planilla_cons and can_menu('reporte_planilla_consolidada')) or (es_alamo_planilla_cons and can_menu('reporte_asignacion_conceptos')) or can_menu('reporte_planilla_todas_planillas') or can_menu('reporte_consolidado_provisiones') or can_menu('reporte_listado_pagos') or can_menu('reporte_promedio_liquidaciones') or can_menu('reporte_planilla_por_conceptos') or can_menu('reporte_planilla_anual_trabajador') or can_menu('reporte_planilla_anual_concepto') or can_menu('reporte_trabajadores') or can_menu('reporte_envio_boletas') or (es_divisa_reportes and can_menu('reporte_contratistas')) %}
+                {% set planillas_reportes_active = request.endpoint in ('reporte_resumen_total', 'reporte_planilla_vertical_page', 'reporte_planilla_consolidada_page', 'reporte_asignacion_conceptos_page', 'reporte_planilla_todas_planillas_page', 'reporte_consolidado_provisiones_page', 'reporte_listado_pagos_page', 'reporte_liquidaciones', 'reporte_planilla_por_conceptos_page', 'reporte_planilla_anual_trabajador_page', 'reporte_planilla_anual_concepto_page', 'reporte_trabajadores_page', 'reporte_trabajadores_masivo_page', 'reporte_envio_boletas_page', 'reporte_contratistas_page') %}
+                {% set show_planillas_reportes = can_menu('reporte_resumen_total') or can_menu('reporte_planilla_vertical') or (es_alamo_planilla_cons and can_menu('reporte_planilla_consolidada')) or (es_alamo_planilla_cons and can_menu('reporte_asignacion_conceptos')) or can_menu('reporte_planilla_todas_planillas') or can_menu('reporte_consolidado_provisiones') or can_menu('reporte_listado_pagos') or can_menu('reporte_promedio_liquidaciones') or can_menu('reporte_planilla_por_conceptos') or can_menu('reporte_planilla_anual_trabajador') or can_menu('reporte_planilla_anual_concepto') or can_menu('reporte_trabajadores') or (es_alamo_planilla_cons and can_menu('reporte_trabajadores_masivo')) or can_menu('reporte_envio_boletas') or (es_divisa_reportes and can_menu('reporte_contratistas')) %}
                 {% if show_planillas_reportes %}
                 <li class="sidebar-menu-parent {{ 'active' if planillas_reportes_active else '' }}">
                     <a href="#submenuPlanillasReportes"
@@ -1868,6 +1868,13 @@
                         <li class="{{ 'active' if request.endpoint == 'reporte_trabajadores_page' else '' }}">
                             <a href="{{ url_for('reporte_trabajadores_page') }}" title="Reporte de Trabajadores">
                                 <i class="bi bi-people"></i><span class="sidebar-link-text">Reporte de Trabajadores</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                        {% if es_alamo_planilla_cons and can_menu('reporte_trabajadores_masivo') %}
+                        <li class="{{ 'active' if request.endpoint == 'reporte_trabajadores_masivo_page' else '' }}">
+                            <a href="{{ url_for('reporte_trabajadores_masivo_page') }}" title="Reporte Masivo de Trabajadores">
+                                <i class="bi bi-people-fill"></i><span class="sidebar-link-text">Reporte Masivo de Trabajadores</span>
                             </a>
                         </li>
                         {% endif %}

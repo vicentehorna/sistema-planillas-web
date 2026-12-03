@@ -1,0 +1,508 @@
+{% extends "layout.html" %}
+
+{% block title %}Reporte Masivo de Trabajadores{% endblock %}
+
+{% block extra_css %}
+<style>
+    .table-scroll-container {
+        max-height: 65vh;
+        overflow: auto;
+        border: 1px solid #dee2e6;
+    }
+
+    .table-planilla-vertical {
+        --sticky-col1-w: 5.75rem;
+        font-size: 11px;
+        white-space: nowrap;
+        margin-bottom: 0;
+    }
+
+    .table-planilla-vertical th,
+    .table-planilla-vertical td {
+        padding: 0.2rem 0.4rem;
+        vertical-align: middle;
+    }
+
+    .table-planilla-vertical thead th {
+        position: sticky;
+        top: 0;
+        background-color: #f8f9fa;
+        z-index: 2;
+        box-shadow: 0 1px 0 #dee2e6;
+    }
+
+    .table-planilla-vertical .sticky-col-1 {
+        position: sticky;
+        left: 0;
+        z-index: 1;
+        background-color: #fff;
+        min-width: var(--sticky-col1-w);
+        width: var(--sticky-col1-w);
+        max-width: var(--sticky-col1-w);
+        box-sizing: border-box;
+    }
+
+    .table-planilla-vertical .sticky-col-2 {
+        position: sticky;
+        left: var(--sticky-col1-w);
+        z-index: 1;
+        background-color: #fff;
+        min-width: 13rem;
+        max-width: 18rem;
+        box-sizing: border-box;
+    }
+
+    .table-planilla-vertical thead th.sticky-col-1,
+    .table-planilla-vertical thead th.sticky-col-2 {
+        z-index: 3;
+        background-color: #f8f9fa;
+    }
+
+    .filtro-fecha-ingreso .input-fecha-ingreso {
+        width: 9.5rem;
+        max-width: 100%;
+    }
+
+    .empresas-dropdown {
+        min-width: 17rem;
+    }
+
+    .empresas-lista {
+        max-height: 16rem;
+        overflow: auto;
+    }
+
+    .empresas-lista .list-group-item {
+        padding: 0.3rem 0.5rem;
+        font-size: 0.82rem;
+        cursor: pointer;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card shadow-sm border-0 mb-4">
+    <div class="card-body pt-3">
+        <form id="frmReporteTrabajadoresMasivo" class="row g-3">
+            <div class="col-12 col-sm-6 col-md-4 col-lg-3">
+                <label class="form-label small fw-bold text-muted">Empresas</label>
+                <div class="dropdown">
+                    <button class="btn btn-outline-secondary btn-sm w-100 d-flex justify-content-between align-items-center"
+                            type="button" id="btnEmpresas" data-bs-toggle="dropdown"
+                            data-bs-auto-close="outside" aria-expanded="false" disabled>
+                        <span id="lblEmpresasBtn" class="text-truncate">Cargando...</span>
+                        <i class="bi bi-chevron-down ms-1"></i>
+                    </button>
+                    <div class="dropdown-menu p-2 empresas-dropdown" aria-labelledby="btnEmpresas">
+                        <div class="form-check d-flex align-items-center gap-1 border-bottom pb-2 mb-2">
+                            <input class="form-check-input mt-0" type="checkbox" id="chkTodasEmpresas" checked>
+                            <label class="form-check-label small fw-bold" for="chkTodasEmpresas">Todas</label>
+                            <span class="ms-auto text-muted small" id="lblEmpresasCount">0/0</span>
+                        </div>
+                        <input type="text" id="txtBuscarEmpresa" class="form-control form-control-sm mb-2"
+                               placeholder="Buscar empresa..." autocomplete="off">
+                        <div id="panelEmpresas" class="empresas-lista list-group list-group-flush">
+                            <div class="text-center text-muted small py-2">Cargando...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 col-lg-2">
+                <label for="cboTipoPlanilla" class="form-label small fw-bold text-muted">Tipo planilla <span class="fw-normal opacity-75">(opcional)</span></label>
+                <select id="cboTipoPlanilla" class="form-select form-select-sm">
+                    <option value="0">Todos</option>
+                </select>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 col-lg-3">
+                <label for="txtNombre" class="form-label small fw-bold text-muted">Nombre del trabajador</label>
+                <input type="text" id="txtNombre" class="form-control form-control-sm" placeholder="Buscar por nombre" maxlength="100" autocomplete="off">
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 col-lg-2">
+                <label for="txtDni" class="form-label small fw-bold text-muted">Nro. de documento</label>
+                <input type="text" id="txtDni" class="form-control form-control-sm" placeholder="Número de documento" maxlength="20" autocomplete="off">
+            </div>
+            <div class="col-6 col-sm-4 col-md-3 col-lg-1">
+                <label for="cboActivos" class="form-label small fw-bold text-muted">Activos</label>
+                <select id="cboActivos" class="form-select form-select-sm">
+                    <option value="Y" selected>Sí</option>
+                    <option value="N">No</option>
+                </select>
+            </div>
+            <div class="col-6 col-sm-4 col-md-3 col-lg-1">
+                <label for="cboCesados" class="form-label small fw-bold text-muted">Cesados</label>
+                <select id="cboCesados" class="form-select form-select-sm">
+                    <option value="T" selected>Todos</option>
+                    <option value="Y">Sí</option>
+                    <option value="N">No</option>
+                </select>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 col-lg-2">
+                <label for="cboUnidad" class="form-label small fw-bold text-muted">Unidad</label>
+                <select id="cboUnidad" class="form-select form-select-sm">
+                    <option value="0">Todas</option>
+                </select>
+            </div>
+            <div class="col-12 col-md-auto filtro-fecha-ingreso">
+                <label class="form-label small fw-bold text-muted d-block">Fecha de ingreso</label>
+                <div class="d-flex align-items-center flex-wrap gap-1">
+                    <div class="form-check mb-0 me-1">
+                        <input class="form-check-input" type="checkbox" id="chkFechaIngreso" value="1">
+                        <label class="form-check-label small" for="chkFechaIngreso">Filtrar</label>
+                    </div>
+                    <input type="date" id="txtFechaIngresoDesde" class="form-control form-control-sm input-fecha-ingreso" title="Desde" disabled>
+                    <span class="small text-muted px-0">—</span>
+                    <input type="date" id="txtFechaIngresoHasta" class="form-control form-control-sm input-fecha-ingreso" title="Hasta" disabled>
+                </div>
+            </div>
+            <div class="col-12 d-flex align-items-center flex-wrap gap-2 border-top pt-3 mt-3">
+                <button type="submit" class="btn btn-primary btn-sm px-4"><i class="bi bi-search"></i> Consultar</button>
+                <button type="button" class="btn btn-success btn-sm px-4" id="btnExportExcel" disabled><i class="bi bi-file-earmark-excel"></i> Exportar a Excel</button>
+                <span class="ms-auto text-muted small fw-bold">No. de Registros: <span id="lblRowCount">0</span></span>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="card shadow-sm border-0 d-none" id="cardResultado">
+    <div class="card-body">
+        <h4 class="text-center fw-bold mb-3">REPORTE MASIVO DE TRABAJADORES</h4>
+        <div class="table-scroll-container">
+            <table class="table table-bordered table-sm table-hover table-planilla-vertical align-middle">
+                <thead id="thead-reporte"></thead>
+                <tbody id="tbody-reporte"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script src="{{ url_for('static', filename='js/combos_carga.js') }}"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async function () {
+    const URL_REPORTE = {{ url_for('api_reporte_lista_trabajadores_masivo') | tojson }};
+    // Columna 0 = Empresa; el resto replica el reporte detallado desplazado en +1.
+    const IDX_STICKY_1 = 2;  // Código
+    const IDX_STICKY_2 = 3;  // Nombre completo
+    const IDX_FECHA = new Set([14, 15, 16, 17]);
+    const IDX_NUM = new Set([43]);
+    const COLSPAN = 47;
+
+    const cboPt = document.getElementById('cboTipoPlanilla');
+    const txtNombre = document.getElementById('txtNombre');
+    const txtDni = document.getElementById('txtDni');
+    const cboActivos = document.getElementById('cboActivos');
+    const cboCesados = document.getElementById('cboCesados');
+    const cboUnidad = document.getElementById('cboUnidad');
+    const chkFecha = document.getElementById('chkFechaIngreso');
+    const txtDesde = document.getElementById('txtFechaIngresoDesde');
+    const txtHasta = document.getElementById('txtFechaIngresoHasta');
+    const frm = document.getElementById('frmReporteTrabajadoresMasivo');
+    const card = document.getElementById('cardResultado');
+    const thead = document.getElementById('thead-reporte');
+    const tbody = document.getElementById('tbody-reporte');
+    const lblCount = document.getElementById('lblRowCount');
+    const btnExcel = document.getElementById('btnExportExcel');
+
+    const panelEmpresas = document.getElementById('panelEmpresas');
+    const chkTodasEmpresas = document.getElementById('chkTodasEmpresas');
+    const btnEmpresas = document.getElementById('btnEmpresas');
+    const txtBuscarEmpresa = document.getElementById('txtBuscarEmpresa');
+    let empresasData = [];
+    let ctrlEmpresas = null;
+
+    let lastExport = null;
+
+    function escapeHtml(s) {
+        return String(s || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function alerta(msg) {
+        if (window.HmUi) HmUi.advertencia(msg);
+        else alert(msg);
+    }
+
+    /* ---------- Filtro masivo de empresas (igual que Planilla Consolidada) ---------- */
+    function empresasSeleccionadas() {
+        return Array.from(panelEmpresas.querySelectorAll('.chk-empresa:checked'))
+            .map((el) => String(el.value || '').trim())
+            .filter(Boolean);
+    }
+
+    function actualizarEtiquetaEmpresas() {
+        const total = empresasData.length;
+        const sel = empresasSeleccionadas().length;
+        document.getElementById('lblEmpresasCount').textContent = `${sel}/${total}`;
+        document.getElementById('lblEmpresasBtn').textContent = !total
+            ? 'Sin empresas'
+            : sel === total
+                ? `Todas las empresas (${total})`
+                : sel === 0
+                    ? 'Ninguna empresa'
+                    : `${sel} de ${total} empresas`;
+    }
+
+    function sincronizarChkTodasEmpresas() {
+        const checks = panelEmpresas.querySelectorAll('.chk-empresa');
+        if (!checks.length) {
+            chkTodasEmpresas.checked = false;
+            chkTodasEmpresas.indeterminate = false;
+        } else {
+            const marcados = panelEmpresas.querySelectorAll('.chk-empresa:checked').length;
+            chkTodasEmpresas.checked = marcados === checks.length;
+            chkTodasEmpresas.indeterminate = marcados > 0 && marcados < checks.length;
+        }
+        actualizarEtiquetaEmpresas();
+    }
+
+    function filtrarEmpresas() {
+        const q = String(txtBuscarEmpresa.value || '').trim().toUpperCase();
+        panelEmpresas.querySelectorAll('.list-group-item').forEach((li) => {
+            li.classList.toggle('d-none', !!q && !li.textContent.toUpperCase().includes(q));
+        });
+    }
+
+    function renderEmpresas(items) {
+        empresasData = Array.isArray(items) ? items : [];
+        if (!empresasData.length) {
+            panelEmpresas.innerHTML = '<div class="text-center text-muted small py-2">Sin empresas disponibles.</div>';
+            btnEmpresas.disabled = true;
+            sincronizarChkTodasEmpresas();
+            return;
+        }
+        panelEmpresas.innerHTML = empresasData.map((e) => {
+            const code = String(e.id || '').trim();
+            const text = String(e.text || code).trim();
+            return `<label class="list-group-item d-flex align-items-start gap-2">
+                <input class="form-check-input flex-shrink-0 chk-empresa mt-1" type="checkbox" value="${escapeHtml(code)}" checked>
+                <span class="text-truncate" title="${escapeHtml(text)}">${escapeHtml(text)}</span>
+            </label>`;
+        }).join('');
+        btnEmpresas.disabled = false;
+        filtrarEmpresas();
+        sincronizarChkTodasEmpresas();
+    }
+
+    async function cargarEmpresas() {
+        if (ctrlEmpresas) ctrlEmpresas.abort();
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        ctrlEmpresas = ctrl;
+        const previas = new Set(empresasSeleccionadas());
+        panelEmpresas.innerHTML = '<div class="text-center text-muted small py-2">Cargando...</div>';
+        try {
+            const res = await fetch('/api/selectores/companias?filtro_usuario=1', { signal: ctrl ? ctrl.signal : undefined });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (ctrlEmpresas !== ctrl) return;
+            renderEmpresas(Array.isArray(data) ? data : []);
+            if (previas.size) {
+                panelEmpresas.querySelectorAll('.chk-empresa').forEach((el) => {
+                    el.checked = previas.has(String(el.value || '').trim());
+                });
+                sincronizarChkTodasEmpresas();
+            }
+        } catch (e) {
+            if (e && e.name === 'AbortError') return;
+            console.error(e);
+            panelEmpresas.innerHTML = '<div class="text-danger small py-2">Error al cargar empresas. '
+                + '<button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="btnReintentarEmpresas">Reintentar</button></div>';
+            const btn = document.getElementById('btnReintentarEmpresas');
+            if (btn) btn.addEventListener('click', cargarEmpresas);
+        }
+    }
+
+    panelEmpresas.addEventListener('change', function (e) {
+        if (e.target && e.target.classList.contains('chk-empresa')) sincronizarChkTodasEmpresas();
+    });
+    chkTodasEmpresas.addEventListener('change', function () {
+        const marcar = chkTodasEmpresas.checked;
+        panelEmpresas.querySelectorAll('.chk-empresa').forEach((el) => { el.checked = marcar; });
+        sincronizarChkTodasEmpresas();
+    });
+    txtBuscarEmpresa.addEventListener('input', filtrarEmpresas);
+
+    /* ---------- Resto de filtros ---------- */
+    function syncFechaIngreso() {
+        const on = !!chkFecha.checked;
+        txtDesde.disabled = !on;
+        txtHasta.disabled = !on;
+        if (!on) {
+            txtDesde.value = '';
+            txtHasta.value = '';
+        }
+    }
+
+    function fmtFecha(val) {
+        if (!val) return '';
+        const s = String(val).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+            const [y, m, d] = s.slice(0, 10).split('-');
+            return `${d}/${m}/${y}`;
+        }
+        return s;
+    }
+
+    function fmtNumero(val) {
+        if (val === null || val === undefined || val === '') return '';
+        const n = Number(val);
+        if (Number.isNaN(n)) return String(val);
+        return n.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function fmtCelda(valor, idx) {
+        if (valor === null || valor === undefined || valor === '') return '';
+        if (IDX_FECHA.has(idx)) return fmtFecha(valor);
+        if (IDX_NUM.has(idx)) return fmtNumero(valor);
+        return String(valor);
+    }
+
+    async function cargarUnidades() {
+        if (!cboUnidad) return false;
+        return CombosCarga.poblarConTodos('/api/selectores/unidades', cboUnidad, {
+            valorTodos: '0', textoTodos: 'Todas'
+        });
+    }
+
+    async function cargarPlanillas() {
+        // Tipos de planilla por Description (comunes a las empresas), como Planilla Consolidada.
+        return CombosCarga.poblarSelect('/api/selectores/planillas-consolidada', cboPt, {
+            incluyeTodos: true, valorTodos: '0', textoTodos: 'Todos'
+        });
+    }
+
+    function renderTabla(response) {
+        const headers = Array.isArray(response.headers) ? response.headers : [];
+        const data = Array.isArray(response.data) ? response.data : [];
+        thead.innerHTML = '';
+        tbody.innerHTML = '';
+
+        const trh = document.createElement('tr');
+        headers.forEach((h, i) => {
+            const th = document.createElement('th');
+            th.textContent = h;
+            if (i === IDX_STICKY_1) th.classList.add('sticky-col-1');
+            if (i === IDX_STICKY_2) th.classList.add('sticky-col-2');
+            if (IDX_FECHA.has(i) || IDX_NUM.has(i)) th.classList.add('text-center');
+            trh.appendChild(th);
+        });
+        thead.appendChild(trh);
+
+        data.forEach((row) => {
+            const tr = document.createElement('tr');
+            (Array.isArray(row) ? row : []).forEach((val, i) => {
+                const td = document.createElement('td');
+                td.textContent = fmtCelda(val, i);
+                if (i === IDX_STICKY_1) td.classList.add('sticky-col-1');
+                if (i === IDX_STICKY_2) td.classList.add('sticky-col-2');
+                if (IDX_FECHA.has(i) || IDX_NUM.has(i)) td.classList.add('text-center');
+                if (IDX_NUM.has(i)) td.classList.add('text-end');
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+
+        lblCount.textContent = String(data.length);
+        btnExcel.disabled = data.length === 0;
+        card.classList.remove('d-none');
+        lastExport = { headers, data };
+    }
+
+    async function consultar(ev) {
+        if (ev) ev.preventDefault();
+        const companies = empresasSeleccionadas();
+        if (!companies.length) {
+            alerta('Seleccione al menos una empresa.');
+            return;
+        }
+        const usarFecha = !!chkFecha.checked;
+        const desde = (txtDesde.value || '').trim();
+        const hasta = (txtHasta.value || '').trim();
+        if (usarFecha) {
+            if (!desde || !hasta) {
+                alerta('Indique fecha de ingreso desde y hasta.');
+                return;
+            }
+            if (desde > hasta) {
+                alerta('La fecha de ingreso desde no puede ser mayor que hasta.');
+                return;
+            }
+        }
+
+        const tipoPlanilla = String(cboPt.value || '0').trim();
+        tbody.innerHTML = `<tr><td class="text-center text-muted py-3" colspan="${COLSPAN}">Consultando...</td></tr>`;
+        card.classList.remove('d-none');
+        btnExcel.disabled = true;
+        try {
+            const res = await fetch(URL_REPORTE, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    companies,
+                    payroll_desc: tipoPlanilla === '0' ? '' : tipoPlanilla,
+                    nombre: (txtNombre.value || '').trim(),
+                    docnro: (txtDni.value || '').trim(),
+                    activos: cboActivos.value || 'Y',
+                    cesados: cboCesados.value || 'T',
+                    repunit: String(cboUnidad?.value || '0').trim() || '0',
+                    fecha_ingreso_activo: usarFecha,
+                    fecha_ingreso_desde: usarFecha ? desde : '',
+                    fecha_ingreso_hasta: usarFecha ? hasta : '',
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Error al consultar');
+            renderTabla(data);
+        } catch (err) {
+            console.error(err);
+            if (window.HmUi) HmUi.error(err.message || String(err));
+            else alert(err.message || String(err));
+            tbody.innerHTML = `<tr><td class="text-center text-danger py-3" colspan="${COLSPAN}">${escapeHtml(err.message || err)}</td></tr>`;
+            lblCount.textContent = '0';
+            lastExport = null;
+        }
+    }
+
+    async function exportarExcel() {
+        if (!lastExport || !lastExport.data || !lastExport.data.length) return;
+        if (typeof ExcelJS === 'undefined') {
+            if (window.HmUi) HmUi.error('No se pudo cargar ExcelJS.');
+            return;
+        }
+        const wb = new ExcelJS.Workbook();
+        const ws = wb.addWorksheet('Trabajadores');
+        ws.addRow(lastExport.headers || []);
+        lastExport.data.forEach((row) => {
+            ws.addRow((row || []).map((v, i) => fmtCelda(v, i)));
+        });
+        ws.getRow(1).font = { bold: true };
+        ws.columns.forEach((col) => { col.width = 14; });
+        ws.getColumn(1).width = 34;
+        const buf = await wb.xlsx.writeBuffer();
+        const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        const hoy = new Date();
+        const stamp = `${hoy.getFullYear()}${String(hoy.getMonth() + 1).padStart(2, '0')}${String(hoy.getDate()).padStart(2, '0')}`;
+        a.download = `reporte_masivo_trabajadores_${stamp}.xlsx`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+    }
+
+    chkFecha.addEventListener('change', syncFechaIngreso);
+    frm.addEventListener('submit', consultar);
+    btnExcel.addEventListener('click', exportarExcel);
+
+    syncFechaIngreso();
+    await Promise.all([
+        cargarEmpresas(),
+        cargarPlanillas(),
+        cargarUnidades(),
+    ]);
+});
+</script>
+{% endblock %}

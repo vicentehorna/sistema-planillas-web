@@ -10778,6 +10778,15 @@ def reporte_trabajadores_page():
     return render_template('reporte_trabajadores.html')
 
 
+@app.route('/reporte-trabajadores-masivo')
+@login_required
+def reporte_trabajadores_masivo_page():
+    """Reporte Masivo de Trabajadores (solo hm_alamo)."""
+    if not _es_bd_hm_alamo():
+        abort(404)
+    return render_template('reporte_trabajadores_masivo.html')
+
+
 @app.route('/reporte-envio-boletas')
 @login_required
 def reporte_envio_boletas_page():
@@ -37457,6 +37466,71 @@ def reporte_contratos_post():
                 pass
 
 
+_LISTA_TRABAJADORES_HEADERS_ES = [
+    'Tipo Planilla',
+    'Código',
+    'Nombre Completo',
+    'Apellido Paterno',
+    'Apellido Materno',
+    'Nombre1',
+    'Nombre2',
+    'Unidad',
+    'Tipo Documento',
+    'Documento',
+    'Teléfono',
+    'Correo',
+    'Sexo',
+    'F.Nacimiento',
+    'F.Ingreso',
+    'F.Reingreso',
+    'F.Cese',
+    'Motivo Cese',
+    'Inactivo',
+    'C.Costo',
+    'Centro Costo',
+    'Régimen Pensión',
+    'AFP',
+    'CUSPP',
+    'Banco Salario',
+    'Moneda',
+    'Tipo Cuenta',
+    'Cuenta Salario',
+    'Banco CTS',
+    'Moneda CTS',
+    'Cuenta CTS',
+    'Categoría',
+    'Tipo Trabajador',
+    'Situación Trabajador',
+    'Perfil Contable',
+    'Cargo',
+    'Categoría Ocupacional',
+    'Tipo Pago',
+    'Tipo Contrato',
+    'Dirección',
+    'Celular',
+    'Situación Trab.',
+    'Sueldo',
+    'Asig. Familiar',
+    'AFP Mixta',
+    'ESS Vida',
+]
+
+_LISTA_TRABAJADORES_KEYS = [
+    'tipo_planilla', 'codigo_persona', 'nombre_completo',
+    'apellido_paterno', 'apellido_materno', 'nombre1', 'nombre2',
+    'unidad',
+    'tipo_documento', 'numero_documento', 'telefono', 'mail', 'sexo',
+    'fecha_nacimiento', 'fecha_ingreso', 'fecha_reingreso', 'fecha_cese',
+    'motivo_cese', 'inactivo', 'centro_costo_codigo', 'nombre_centro_costo',
+    'regimen_pension', 'afp', 'cuspp', 'banco_remuneracion',
+    'moneda_remuneracion', 'tipo_cuenta_remuneracion', 'cuenta_remuneracion',
+    'banco_cts', 'moneda_cts', 'cuenta_cts', 'categoria', 'tipo_trabajador',
+    'situacion_trabajador', 'perfil_contable', 'cargo',
+    'categoria_ocupacional', 'tipo_pago', 'tipocontrato', 'direccion',
+    'celular', 'situacion', 'sueldo', 'familiar', 'mixta', 'flagessaludvida',
+]
+
+
 @app.route('/api/reportes/lista-trabajadores', methods=['POST'])
 @login_required
 def api_reporte_lista_trabajadores():
@@ -37484,68 +37558,8 @@ def api_reporte_lista_trabajadores():
         if fecha_ingreso_desde > fecha_ingreso_hasta:
             return jsonify({"error": "La fecha de ingreso desde no puede ser mayor que hasta."}), 400
 
-    headers_es = [
-        'Tipo Planilla',
-        'Código',
-        'Nombre Completo',
-        'Apellido Paterno',
-        'Apellido Materno',
-        'Nombre1',
-        'Nombre2',
-        'Unidad',
-        'Tipo Documento',
-        'Documento',
-        'Teléfono',
-        'Correo',
-        'Sexo',
-        'F.Nacimiento',
-        'F.Ingreso',
-        'F.Reingreso',
-        'F.Cese',
-        'Motivo Cese',
-        'Inactivo',
-        'C.Costo',
-        'Centro Costo',
-        'Régimen Pensión',
-        'AFP',
-        'CUSPP',
-        'Banco Salario',
-        'Moneda',
-        'Tipo Cuenta',
-        'Cuenta Salario',
-        'Banco CTS',
-        'Moneda CTS',
-        'Cuenta CTS',
-        'Categoría',
-        'Tipo Trabajador',
-        'Situación Trabajador',
-        'Perfil Contable',
-        'Cargo',
-        'Categoría Ocupacional',
-        'Tipo Pago',
-        'Tipo Contrato',
-        'Dirección',
-        'Celular',
-        'Situación Trab.',
-        'Sueldo',
-        'Asig. Familiar',
-        'AFP Mixta',
-        'ESS Vida',
-    ]
-    keys_datos = [
-        'tipo_planilla', 'codigo_persona', 'nombre_completo',
-        'apellido_paterno', 'apellido_materno', 'nombre1', 'nombre2',
-        'unidad',
-        'tipo_documento', 'numero_documento', 'telefono', 'mail', 'sexo',
-        'fecha_nacimiento', 'fecha_ingreso', 'fecha_reingreso', 'fecha_cese',
-        'motivo_cese', 'inactivo', 'centro_costo_codigo', 'nombre_centro_costo',
-        'regimen_pension', 'afp', 'cuspp', 'banco_remuneracion',
-        'moneda_remuneracion', 'tipo_cuenta_remuneracion', 'cuenta_remuneracion',
-        'banco_cts', 'moneda_cts', 'cuenta_cts', 'categoria', 'tipo_trabajador',
-        'situacion_trabajador', 'perfil_contable', 'cargo',
-        'categoria_ocupacional', 'tipo_pago', 'tipocontrato', 'direccion',
-        'celular', 'situacion', 'sueldo', 'familiar', 'mixta', 'flagessaludvida',
-    ]
+    headers_es = list(_LISTA_TRABAJADORES_HEADERS_ES)
+    keys_datos = list(_LISTA_TRABAJADORES_KEYS)
 
     conn = None
     try:
@@ -37577,6 +37591,112 @@ def api_reporte_lista_trabajadores():
         })
     except Exception as e:
         logging.exception("api_reporte_lista_trabajadores")
+        return jsonify({"error": _reporte_sql_error_message(e)}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+@app.route('/api/reportes/lista-trabajadores-masivo', methods=['POST'])
+@login_required
+def api_reporte_lista_trabajadores_masivo():
+    """
+    Reporte Masivo de Trabajadores (solo hm_alamo).
+    Mismo contenido que /api/reportes/lista-trabajadores pero para varias empresas
+    (filtro masivo `companies`, como Planilla Consolidada) y con columna Empresa al inicio.
+    """
+    bloqueo = _require_hm_alamo_json('Reporte Masivo de Trabajadores')
+    if bloqueo is not None:
+        return bloqueo
+
+    body = request.get_json(silent=True) or {}
+    payroll_desc = str(
+        body.get('payroll_desc')
+        or body.get('payroll_description')
+        or body.get('payroll_type_desc')
+        or ''
+    ).strip()
+    if payroll_desc in ('0',):
+        payroll_desc = ''
+    nombre = str(body.get('nombre') or body.get('name') or '').strip()
+    docnro = str(body.get('docnro') or body.get('dni') or '').strip()
+    activos = str(body.get('activos') or body.get('active') or 'Y').strip().upper()[:1] or 'Y'
+    if activos not in ('Y', 'N'):
+        activos = 'Y'
+    cesados = _normalize_cesados_telecredito(body.get('cesados'))
+    repunit = _normalize_replicationunit_asig(body.get('repunit') or body.get('unidad'))
+    fecha_ingreso_all, fecha_ingreso_desde, fecha_ingreso_hasta = _trabajadores_fecha_ingreso_from_json(body)
+    empresas_sel = _companies_seleccionadas_json(body)
+
+    if empresas_sel is not None and not empresas_sel:
+        return jsonify({"error": "Seleccione al menos una empresa."}), 400
+    if fecha_ingreso_all == 'N':
+        if not fecha_ingreso_desde or not fecha_ingreso_hasta:
+            return jsonify({"error": "Indique fecha de ingreso desde y hasta."}), 400
+        if fecha_ingreso_desde > fecha_ingreso_hasta:
+            return jsonify({"error": "La fecha de ingreso desde no puede ser mayor que hasta."}), 400
+
+    headers_es = ['Empresa'] + list(_LISTA_TRABAJADORES_HEADERS_ES)
+    keys_datos = list(_LISTA_TRABAJADORES_KEYS)
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        _set_cursor_timeout_report(cursor)
+        permitidas = _list_active_companies(cursor)
+        companies = _filtrar_companies_seleccionadas(permitidas, empresas_sel)
+        if empresas_sel is not None and not companies:
+            return jsonify({
+                "error": "Ninguna de las empresas seleccionadas está disponible. "
+                         "Seleccione al menos una empresa."
+            }), 400
+
+        fecha_desde_sql = _sql_date_str_param(fecha_ingreso_desde) if fecha_ingreso_all == 'N' else ''
+        fecha_hasta_sql = _sql_date_str_param(fecha_ingreso_hasta) if fecha_ingreso_all == 'N' else ''
+
+        merged = []
+        for cia_code, cia_name in companies:
+            payroll_type = '0'
+            if payroll_desc:
+                payroll_type = _resolve_payrolltype_by_description(cursor, cia_code, payroll_desc)
+                if not payroll_type:
+                    # La empresa no tiene ese tipo de planilla: no aporta filas.
+                    continue
+            cursor.execute(
+                "EXEC sp_pr_reportelistatrabajadores_web "
+                "@cia=?, @payrolltype=?, @nombre=?, @docnro=?, "
+                "@fecha_ingreso_all=?, @fecha_ingreso_desde=?, @fecha_ingreso_hasta=?, "
+                "@activos=?, @cesados=?, @repunit=?, @costcenter=?",
+                (
+                    cia_code, payroll_type, nombre, docnro,
+                    fecha_ingreso_all, fecha_desde_sql, fecha_hasta_sql,
+                    activos, cesados, repunit, '0',
+                ),
+            )
+            rows = _dicts_first_nonempty_resultset(cursor)
+            empresa = cia_name or cia_code
+            for r in rows:
+                fila = [empresa] + [_jsonable_value(r.get(key)) for key in keys_datos]
+                merged.append((
+                    str(empresa or '').strip().upper(),
+                    str(r.get('nombre_completo') or '').strip().upper(),
+                    str(r.get('codigo_persona') or '').strip(),
+                    fila,
+                ))
+
+        merged.sort(key=lambda t: (t[0], t[1], t[2]))
+        resultado = [t[3] for t in merged]
+        return jsonify({
+            "headers": headers_es,
+            "data": resultado,
+            "meta": {"total": len(resultado), "empresas": len(companies)},
+        })
+    except Exception as e:
+        logging.exception("api_reporte_lista_trabajadores_masivo")
         return jsonify({"error": _reporte_sql_error_message(e)}), 500
     finally:
         if conn:

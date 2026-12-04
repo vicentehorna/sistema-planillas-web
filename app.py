@@ -15120,6 +15120,34 @@ def _tareong_servigen_procesar(cursor, period, cia):
     }
 
 
+def _es_deadlock_sql(exc):
+    """True si SQL Server eligió la sesión como víctima de deadlock (1205 / 40001)."""
+    txt = str(exc or '')
+    return '(1205)' in txt or '40001' in txt or 'deadlock' in txt.lower()
+
+
+def _tareong_servigen_procesar_con_reintento(conn, cursor, period, cia, intentos=3):
+    """
+    Ejecuta A→X→T y hace commit. Si SQL Server cancela la transacción por deadlock
+    (choque con otro proceso, p. ej. SY_ObjectSecuence / PR_REGISTERHOUR), la revierte
+    y reintenta; el proceso reemplaza el periodo completo, así que es repetible.
+    """
+    for n in range(1, intentos + 1):
+        try:
+            resumen = _tareong_servigen_procesar(cursor, period, cia)
+            conn.commit()
+            return resumen
+        except Exception as e:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            if n >= intentos or not _es_deadlock_sql(e):
+                raise
+            logging.warning("tareo_servigen deadlock (intento %s/%s), reintentando", n, intentos)
+            time.sleep(1.5 * n)
+
+
 def _tareong_row_from_db(r):
     item = {
         'fila': _jsonable_value(r.get('fila')),
@@ -15461,8 +15489,7 @@ def api_tareo_ng_importar_procesar():
                     "error": f"No se puede procesar: hay {ko} fila(s) con Result = KO. Corrija y valide de nuevo.",
                     "total_ko": ko,
                 }), 400
-            resumen = _tareong_servigen_procesar(cursor, period, cia)
-            conn.commit()
+            resumen = _tareong_servigen_procesar_con_reintento(conn, cursor, period, cia)
             personas_reg = 0
             try:
                 cursor.execute(

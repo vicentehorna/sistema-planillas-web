@@ -6810,17 +6810,48 @@ def _boleta_ultra_parse_fecha(valor):
 
 
 def _boleta_ultra_dias_pagados(cursor, cabecera, cia, processtype, payroll_type, period, person):
-    """hm_ultra (solo boleta): Días Pagados como campo calculado del sistema anterior.
+    """hm_ultra (solo boleta): Días Pagados.
 
-    base = (día cese si cese en el mes, si no días del mes Feb=28)
-         - (día ingreso si ingreso en el mes, si no 0)
-         + (1 si ingreso en el mes, si no 0)
-         - sum(nemonicos de restas)
-    Nemónicos (sin PR_Mapping): CANT_DIAS_AUSENCIA, DIAS_LICENCIA_GOCE, DIAS_VACAC_NORMAL,
-    DIASUSPENSION + FALTAS_EMPRE, CANT_DIAS_AUS_JUSTI, DIAS_LIC_SINGOCE,
-    DIAS_DESC_SUBSI_INAF + DIAS_DESC_SUBSI_AFEC, DIAS_PATERNIDAD, DIAS_DESCANSO_EMPRES.
+    GRATIFICACION: Σ CONCEPTVALUE de FormulaCode NUMERO_DIAS (como Crystal dias_pagados_grati).
+    Resto: cálculo legacy por días del mes / ingreso-cese menos nemónicos de restas.
     """
     if not cabecera:
+        return cabecera
+
+    sn = str(
+        cabecera.get('process_shortname')
+        or _boleta_proceso_shortname(cursor, cia, processtype)
+        or ''
+    ).strip().upper()
+    if sn == 'GRATIFICACION':
+        try:
+            cursor.execute(
+                """
+                SELECT ISNULL(SUM(ISNULL(epc.ConceptValue, 0.00)), 0.00)
+                FROM PR_EmployeePayRollConcept epc (NOLOCK), PR_Concept c (NOLOCK)
+                WHERE epc.Concept = c.Concept
+                  AND epc.Company = ?
+                  AND epc.ProcessType = (
+                        SELECT TOP 1 pt.ProcessType
+                        FROM PR_ProcessType pt (NOLOCK)
+                        WHERE UPPER(LTRIM(RTRIM(pt.ShortName))) = 'GRATIFICACION'
+                          AND (pt.Company = ? OR pt.Company IS NULL)
+                        ORDER BY CASE WHEN pt.Company = ? THEN 0 ELSE 1 END
+                  )
+                  AND epc.PayRollType = ?
+                  AND epc.PRPeriod = ?
+                  AND UPPER(LTRIM(RTRIM(c.FormulaCode))) = 'NUMERO_DIAS'
+                  AND epc.Person = ?
+                """,
+                (cia, cia, cia, payroll_type, period, person),
+            )
+            row = cursor.fetchone()
+            pagados = float(row[0] or 0) if row else 0.0
+        except Exception:
+            logging.exception('_boleta_ultra_dias_pagados GRATI person=%s', person)
+            return cabecera
+        cabecera['dias_laborables'] = pagados
+        cabecera['DIAS_LABORABLES'] = pagados
         return cabecera
 
     yyyymm = str(period or '').strip()[:6]

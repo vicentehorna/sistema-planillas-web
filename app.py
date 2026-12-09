@@ -6557,6 +6557,16 @@ def _boleta_etiqueta_dias_faltas():
     return _BOLETA_ETIQUETA_DIAS_FALTAS.get(db, 'Días Faltas Injust')
 
 
+def _boleta_etiqueta_dias_suspension(process_shortname=None, cursor=None, cia=None, processtype=None):
+    """GRATIFICACION -> 'Días No Laborados'; resto -> 'Días Suspensión'."""
+    sn = str(process_shortname or '').strip().upper()
+    if not sn and cursor is not None:
+        sn = _boleta_proceso_shortname(cursor, cia, processtype)
+    if sn == 'GRATIFICACION':
+        return 'Días No Laborados'
+    return 'Días Suspensión'
+
+
 def _boleta_cabecera_modelo_anterior():
     """hm_ultra / hm_maritima: cabecera con los mismos campos y disposición de su boleta anterior (sin horas)."""
     try:
@@ -6693,12 +6703,12 @@ def _boleta_ultra_dias_extra(cursor, cia, processtype, payroll_type, period, per
     extra = {'dias_faltas_justif': 0, 'dias_suspension': 0, 'dias_subsidio': 0, 'dias_no_subsidiados': 0}
     columnas = {
         'CANT_DIAS_AUS_JUSTI': 'dias_faltas_justif',
-        'DIASUSPENSION': 'dias_suspension',
         'DIAS_DESC_SUBSI_INAF': 'dias_subsidio',
         'DIAS_DESC_SUBSI_AFEC': 'dias_subsidio',
         'DIAS_DESCANSO_EMPRES': 'dias_no_subsidiados',
     }
     placeholders = ','.join('?' for _ in columnas)
+    params = (cia, processtype, payroll_type, period, person)
     try:
         cursor.execute(
             f"""
@@ -6713,12 +6723,44 @@ def _boleta_ultra_dias_extra(cursor, cia, processtype, payroll_type, period, per
               AND UPPER(LTRIM(RTRIM(c.FormulaCode))) IN ({placeholders})
             GROUP BY UPPER(LTRIM(RTRIM(c.FormulaCode)))
             """,
-            (cia, processtype, payroll_type, period, person, *columnas),
+            (*params, *columnas),
         )
         for codigo, valor in cursor.fetchall():
             clave = columnas.get(str(codigo or '').strip().upper())
             if clave:
                 extra[clave] += float(valor or 0)
+        # Crystal: DIASUSPENSION + FALTAS_EMPRE (CONCEPTVALUELO/CONCEPTVALUE)
+        cursor.execute(
+            """
+            SELECT
+                ISNULL((
+                    SELECT SUM(ISNULL(epc.ConceptValue, 0.00))
+                    FROM PR_EmployeePayRollConcept epc (NOLOCK)
+                        INNER JOIN PR_Concept c (NOLOCK) ON c.Concept = epc.Concept
+                    WHERE epc.Company = ?
+                      AND epc.ProcessType = ?
+                      AND epc.PayRollType = ?
+                      AND epc.PRPeriod = ?
+                      AND epc.Person = ?
+                      AND UPPER(LTRIM(RTRIM(c.FormulaCode))) = 'DIASUSPENSION'
+                ), 0.00)
+                +
+                ISNULL((
+                    SELECT SUM(ISNULL(epc.ConceptValueLO, epc.ConceptValue))
+                    FROM PR_EmployeePayRollConcept epc (NOLOCK)
+                        INNER JOIN PR_Concept c (NOLOCK) ON c.Concept = epc.Concept
+                    WHERE epc.Company = ?
+                      AND epc.ProcessType = ?
+                      AND epc.PayRollType = ?
+                      AND epc.PRPeriod = ?
+                      AND epc.Person = ?
+                      AND UPPER(LTRIM(RTRIM(c.FormulaCode))) = 'FALTAS_EMPRE'
+                ), 0.00)
+            """,
+            (*params, *params),
+        )
+        row = cursor.fetchone()
+        extra['dias_suspension'] = float(row[0] or 0) if row else 0.0
     except Exception:
         logging.exception('_boleta_ultra_dias_extra person=%s', person)
     return extra
@@ -7032,6 +7074,12 @@ def generar_pdf_en_memoria(params):
             ),
             'etiqueta_dias_fallecimiento': _boleta_etiqueta_dias_fallecimiento(),
             'etiqueta_dias_faltas': _boleta_etiqueta_dias_faltas(),
+            'etiqueta_dias_suspension': _boleta_etiqueta_dias_suspension(
+                (cabecera or {}).get('process_shortname'),
+                cursor=cursor,
+                cia=cia,
+                processtype=processtype,
+            ),
             'ocultar_horas_trabajadas': _es_cliente_globaltec(),
             'boleta_he_lumat_semanal': he_lumat_semanal,
             'boleta_dual_moneda': boleta_cristal_dual,

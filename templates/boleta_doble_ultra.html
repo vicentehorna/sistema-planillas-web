@@ -242,7 +242,7 @@
                     {{ cab.afp_description or cab.regimenpension or 'SNP' }}{% if cab.tipocomision %} - {{ cab.tipocomision }}{% endif %}
                 {% endif %}
             </td>
-            <td class="label">Días Suspensión:</td>
+            <td class="label">{{ etiqueta_dias_suspension if etiqueta_dias_suspension is defined else 'Días Suspensión' }}:</td>
             <td class="value">{{ cab.dias_suspension|dias }}</td>
             <td class="label">Días No Subsid:</td>
             <td class="value">{{ cab.dias_no_subsidiados|dias }}</td>
@@ -339,7 +339,7 @@
             <td class="value">{{ cab.dias_faltas_justif|dias }}</td>
             <td class="label">Faltas Injust.:</td>
             <td class="value">{{ cab.dias_faltas_injustif|dias }}</td>
-            <td class="label">Suspensión:</td>
+            <td class="label">{{ (etiqueta_dias_suspension|replace('Días ', '')) if etiqueta_dias_suspension is defined else 'Suspensión' }}:</td>
             <td class="value">{{ cab.dias_suspension|dias }}</td>
         </tr>
         <tr>

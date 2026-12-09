@@ -478,7 +478,11 @@ BEGIN
            AND PROCESSTYPE = @process
            AND PAYROLLTYPE = pr_employeepayroll.PayRollType
            AND PRPERIOD = @period
-           AND pr_concept.formulacode = 'DIAS_PAGADOS'
+           AND pr_concept.formulacode = CASE
+                WHEN UPPER(LTRIM(RTRIM(ISNULL(PR_ProcessType.ShortName, '')))) = 'GRATIFICACION'
+                    THEN 'NUMERO_DIAS'
+                ELSE 'DIAS_PAGADOS'
+           END
            AND PERSON = pr_employee.Person) AS dias_laborables,
 
         (SELECT ISNULL(SUM(ISNULL(CONCEPTVALUE, 0.00)), 0.00)
@@ -573,7 +577,23 @@ BEGIN
             END
         ) + ' ' + LEFT(@period, 4) AS titulo_boleta,
 
-        'Del ' + CONVERT(VARCHAR(10), pr_period.cadatebegin, 103)
+        'Del ' +
+        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL((
+                SELECT TOP 1 pt.ShortName
+                FROM PR_ProcessType pt (NOLOCK)
+                WHERE pt.ProcessType = @process
+                  AND (pt.Company = @cia OR pt.Company IS NULL)
+                ORDER BY CASE WHEN pt.Company = @cia THEN 0 ELSE 1 END
+            ), '')))) = 'GRATIFICACION' THEN
+            CASE
+                WHEN SUBSTRING(@period, 5, 2) = '07' THEN
+                    '01/01/' + LEFT(@period, 4)
+                ELSE
+                    '01/07/' + LEFT(@period, 4)
+            END
+        ELSE
+            CONVERT(VARCHAR(10), pr_period.cadatebegin, 103)
+        END
             + ' al ' + CONVERT(VARCHAR(10), pr_period.cadateend, 103) AS RangoFechas
 
     FROM pr_employee

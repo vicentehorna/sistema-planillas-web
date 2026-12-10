@@ -199,7 +199,11 @@ BEGIN
               AND EC.PRPeriodStart <= @period
               AND (EC.PRPeriodEnd IS NULL OR EC.PRPeriodEnd >= @period)
             GROUP BY EC.Person, EC.Concept
-            HAVING COUNT(*) > 1
+            /* Cruce 1 Permanente + 1 Temporal se resuelve primando el Permanente
+               y se advierte en sp_pr_validar_calculo_web; aquí solo bloqueamos
+               traslapes con >1 Temporal o >1 Permanente vigentes en @period. */
+            HAVING SUM(CASE WHEN EC.FlagFrecuencyType = 'T' THEN 1 ELSE 0 END) > 1
+                OR SUM(CASE WHEN EC.FlagFrecuencyType = 'P' THEN 1 ELSE 0 END) > 1
         ) D
             INNER JOIN PR_Concept C (NOLOCK)
                 ON C.Concept = D.Concept

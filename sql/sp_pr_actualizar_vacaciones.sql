@@ -106,18 +106,21 @@ BEGIN
             AND t.line = PR_Vacation.line
       );
 
-    /* Recalcular fechas con MD de reingreso/ingreso + offsets de PR_Mapping */
+    /* Recalcular fechas con MD de reingreso/ingreso + offsets de PR_Mapping.
+       Usar DATEADD (no DATEFROMPARTS): si el MD es 31 y el mes destino tiene
+       menos días (feb/abr/jun/sep/nov), DATEADD ajusta al último día válido. */
     ;WITH base AS (
         SELECT
             v.Person,
             v.Company,
             v.line,
             v.ControlYear,
-            CONVERT(
-                DATETIME,
-                CAST(v.ControlYear AS VARCHAR(4)) + '-'
-                + RIGHT('0' + CAST(MONTH(@ingreso) AS VARCHAR(2)), 2) + '-'
-                + RIGHT('0' + CAST(DAY(@ingreso) AS VARCHAR(2)), 2)
+            CAST(
+                DATEADD(
+                    YEAR,
+                    CAST(v.ControlYear AS INT) - YEAR(@ingreso),
+                    @ingreso
+                ) AS DATETIME
             ) AS datebeginprovision
         FROM PR_Vacation v
         WHERE v.Person = @person
@@ -127,50 +130,23 @@ BEGIN
     calc AS (
         SELECT
             b.*,
-            /* DateBeginRights */
-            CASE
-                WHEN MONTH(b.datebeginprovision) + @vacsincemonths > 12
-                THEN DATEFROMPARTS(
-                    YEAR(b.datebeginprovision) + @vacsinceyears + 1,
-                    MONTH(b.datebeginprovision) + @vacsincemonths - 12,
-                    DAY(b.datebeginprovision)
-                )
-                ELSE DATEFROMPARTS(
-                    YEAR(b.datebeginprovision) + @vacsinceyears,
-                    MONTH(b.datebeginprovision) + @vacsincemonths,
-                    DAY(b.datebeginprovision)
-                )
-            END AS datebeginrights,
-            /* DateEndRights */
-            CASE
-                WHEN MONTH(b.datebeginprovision) + @vactillmonths > 12
-                THEN DATEFROMPARTS(
-                    YEAR(b.datebeginprovision) + @vactillyears + 1,
-                    MONTH(b.datebeginprovision) + @vactillmonths - 12,
-                    DAY(b.datebeginprovision)
-                )
-                ELSE DATEFROMPARTS(
-                    YEAR(b.datebeginprovision) + @vactillyears,
-                    MONTH(b.datebeginprovision) + @vactillmonths,
-                    DAY(b.datebeginprovision)
-                )
-            END AS dateendrights,
+            /* DateBeginRights = prov + years + months */
+            DATEADD(
+                YEAR, @vacsinceyears,
+                DATEADD(MONTH, @vacsincemonths, b.datebeginprovision)
+            ) AS datebeginrights,
+            /* DateEndRights = prov + till years + till months */
+            DATEADD(
+                YEAR, @vactillyears,
+                DATEADD(MONTH, @vactillmonths, b.datebeginprovision)
+            ) AS dateendrights,
             /* DateEndNormal = (prov + fine offsets) - 1 día */
             DATEADD(
                 DAY, -1,
-                CASE
-                    WHEN MONTH(b.datebeginprovision) + @vacsincefinemonths > 12
-                    THEN DATEFROMPARTS(
-                        YEAR(b.datebeginprovision) + @vacsincefineyears + 1,
-                        MONTH(b.datebeginprovision) + @vacsincefinemonths - 12,
-                        DAY(b.datebeginprovision)
-                    )
-                    ELSE DATEFROMPARTS(
-                        YEAR(b.datebeginprovision) + @vacsincefineyears,
-                        MONTH(b.datebeginprovision) + @vacsincefinemonths,
-                        DAY(b.datebeginprovision)
-                    )
-                END
+                DATEADD(
+                    YEAR, @vacsincefineyears,
+                    DATEADD(MONTH, @vacsincefinemonths, b.datebeginprovision)
+                )
             ) AS dateendnormal
         FROM base b
     )

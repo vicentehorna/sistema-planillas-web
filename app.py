@@ -6729,7 +6729,9 @@ def _boleta_ultra_dias_extra(cursor, cia, processtype, payroll_type, period, per
             clave = columnas.get(str(codigo or '').strip().upper())
             if clave:
                 extra[clave] += float(valor or 0)
-        # Crystal: DIASUSPENSION + FALTAS_EMPRE (CONCEPTVALUELO/CONCEPTVALUE)
+        # Crystal fin de mes: DIASUSPENSION + FALTAS_EMPRE.
+        # GRATIFICACION: las ausencias del semestre suelen ir en XFALTASGRATI
+        # (p.ej. dic-2026); julio a veces aún trae FALTAS_EMPRE. Sumar los tres.
         cursor.execute(
             """
             SELECT
@@ -6756,11 +6758,24 @@ def _boleta_ultra_dias_extra(cursor, cia, processtype, payroll_type, period, per
                       AND epc.Person = ?
                       AND UPPER(LTRIM(RTRIM(c.FormulaCode))) = 'FALTAS_EMPRE'
                 ), 0.00)
+                +
+                ISNULL((
+                    SELECT SUM(ISNULL(epc.ConceptValue, 0.00))
+                    FROM PR_EmployeePayRollConcept epc (NOLOCK)
+                        INNER JOIN PR_Concept c (NOLOCK) ON c.Concept = epc.Concept
+                    WHERE epc.Company = ?
+                      AND epc.ProcessType = ?
+                      AND epc.PayRollType = ?
+                      AND epc.PRPeriod = ?
+                      AND epc.Person = ?
+                      AND UPPER(LTRIM(RTRIM(c.FormulaCode))) = 'XFALTASGRATI'
+                ), 0.00)
             """,
-            (*params, *params),
+            (*params, *params, *params),
         )
         row = cursor.fetchone()
         extra['dias_suspension'] = float(row[0] or 0) if row else 0.0
+        extra['dias_no_laborados'] = extra['dias_suspension']
     except Exception:
         logging.exception('_boleta_ultra_dias_extra person=%s', person)
     return extra

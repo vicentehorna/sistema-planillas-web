@@ -386,7 +386,80 @@ BEGIN
           AND EC.PRPeriodStart <= @period
           AND (EC.PRPeriodEnd IS NULL OR EC.PRPeriodEnd >= @period)
         GROUP BY EC.Person, EC.Concept
-        HAVING COUNT(*) > 1
+        HAVING SUM(CASE WHEN EC.FlagFrecuencyType = 'T' THEN 1 ELSE 0 END) > 1
+            OR SUM(CASE WHEN EC.FlagFrecuencyType = 'P' THEN 1 ELSE 0 END) > 1
+    ) D
+        INNER JOIN PR_Concept C (NOLOCK)
+            ON C.Concept = D.Concept
+           AND C.Company = @cia
+        LEFT JOIN SY_Person P (NOLOCK)
+            ON P.Person = D.Person;
+
+    /* Cruce / inconsistencia Permanente (P) + Temporal (T) para el mismo concepto:
+       en el cálculo prima el Permanente, pero se advierte al usuario para depurar. */
+    INSERT INTO #errores (person, name, observacion)
+    SELECT
+        D.Person,
+        LTRIM(RTRIM(
+            ISNULL(P.LastName1, '') + ' ' +
+            ISNULL(P.LastName2, '') + ' ' +
+            ISNULL(P.Name1, '') + ' ' +
+            ISNULL(P.Name2, '')
+        )),
+        CASE
+            WHEN D.cruce_vigente = 1 THEN
+                'Cruce Permanente/Temporal en concepto '
+                + CASE
+                    WHEN LTRIM(RTRIM(ISNULL(C.FormulaCode, ''))) <> ''
+                    THEN LTRIM(RTRIM(C.FormulaCode))
+                    ELSE LTRIM(RTRIM(ISNULL(C.Description, D.Concept)))
+                  END
+                + CASE
+                    WHEN LTRIM(RTRIM(ISNULL(C.Description, ''))) <> ''
+                         AND LTRIM(RTRIM(ISNULL(C.FormulaCode, ''))) <> ''
+                    THEN ' (' + LTRIM(RTRIM(C.Description)) + ')'
+                    ELSE ''
+                  END
+                + ' en periodo ' + @period
+                + ': prima el Permanente. Revise la asignación temporal.'
+            ELSE
+                'Inconsistencia en concepto '
+                + CASE
+                    WHEN LTRIM(RTRIM(ISNULL(C.FormulaCode, ''))) <> ''
+                    THEN LTRIM(RTRIM(C.FormulaCode))
+                    ELSE LTRIM(RTRIM(ISNULL(C.Description, D.Concept)))
+                  END
+                + CASE
+                    WHEN LTRIM(RTRIM(ISNULL(C.Description, ''))) <> ''
+                         AND LTRIM(RTRIM(ISNULL(C.FormulaCode, ''))) <> ''
+                    THEN ' (' + LTRIM(RTRIM(C.Description)) + ')'
+                    ELSE ''
+                  END
+                + ': tiene Permanente y Temporal (' + D.max_temp_start + '); prima el Permanente. Revise las asignaciones.'
+        END
+    FROM (
+        SELECT
+            ECP.Person,
+            ECP.Concept,
+            MAX(CASE WHEN @period BETWEEN ECT.PRPeriodStart AND ISNULL(ECT.PRPeriodEnd, ECT.PRPeriodStart) THEN 1 ELSE 0 END) AS cruce_vigente,
+            MAX(ECT.PRPeriodStart) AS max_temp_start
+        FROM PR_EmployeeConcept ECP (NOLOCK)
+            INNER JOIN #empleados_periodo EP ON ECP.Person = EP.person
+            INNER JOIN PR_EmployeeConcept ECT (NOLOCK)
+                ON ECT.Company = ECP.Company
+               AND ECT.Person = ECP.Person
+               AND ECT.Concept = ECP.Concept
+               AND ECT.PayRollType = ECP.PayRollType
+               AND ECT.FlagFrecuencyType = 'T'
+        WHERE ECP.Company = @cia
+          AND ECP.PayRollType = @payrolltype
+          AND ECP.FlagFrecuencyType = 'P'
+          AND ECP.PRPeriodStart <= @period
+          AND (
+                (@period BETWEEN ECT.PRPeriodStart AND ISNULL(ECT.PRPeriodEnd, ECT.PRPeriodStart))
+                OR ECT.PRPeriodStart >= ECP.PRPeriodStart
+              )
+        GROUP BY ECP.Person, ECP.Concept
     ) D
         INNER JOIN PR_Concept C (NOLOCK)
             ON C.Concept = D.Concept

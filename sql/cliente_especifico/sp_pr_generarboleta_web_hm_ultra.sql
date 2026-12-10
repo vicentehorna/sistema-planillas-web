@@ -457,6 +457,8 @@ BEGIN
            AND pr_concept.formulacode = 'SUELDOBASICO'
            AND PERSON = pr_employee.Person) AS sueldobasico,
 
+        /* Fin de mes: FALTAS_EMPRE. GRATIFICACION: XFALTASGRATI (ausencias semestre)
+           + FALTAS_EMPRE por compatibilidad con periodos que aún lo usan (p.ej. jul). */
         (SELECT ISNULL(SUM(ISNULL(CONCEPTVALUE, 0.00)), 0.00)
          FROM PR_EMPLOYEEPAYROLLCONCEPT, pr_concept
          WHERE PR_EMPLOYEEPAYROLLCONCEPT.concept = pr_concept.concept
@@ -464,7 +466,11 @@ BEGIN
            AND PROCESSTYPE = @process
            AND PAYROLLTYPE = pr_employeepayroll.PayRollType
            AND PRPERIOD = @period
-           AND pr_concept.formulacode = 'FALTAS_EMPRE'
+           AND UPPER(LTRIM(RTRIM(pr_concept.formulacode))) IN (
+                'FALTAS_EMPRE',
+                'DIASUSPENSION',
+                'XFALTASGRATI'
+           )
            AND PERSON = pr_employee.Person) AS dias_no_laborados,
 
         (SELECT ISNULL(SUM(ISNULL(CONCEPTVALUE, 0.00)), 0.00)

@@ -297,6 +297,7 @@ def inject_now():
         'es_garc': sql_db_l == 'hm_garc',
         'es_globaltec': sql_db_l == 'hm_globaltec',
         'es_detalle_grati': sql_db_l in ('hm_globaltec', 'hm_aricruz'),
+        'es_servigen': sql_db_l == 'hm_servigen',
         'es_zilicom': sql_db_l == 'hm_zilicom',
         'es_configuraciones_mapping2': sql_db_l in _CONFIGURACIONES_MAPPING2_DBS,
         'receta_only': es_vhornac,
@@ -3605,6 +3606,26 @@ def _declaracion_afp_params_from_json(body):
     if employee_all == 'Y':
         employee = ''
 
+    repunit = str(
+        body.get('repunit') or body.get('unidad') or body.get('replicationunit') or ''
+    ).strip()
+    repunit_all = str(body.get('repunit_all') or '').strip().upper()
+    if repunit_all not in ('Y', 'N'):
+        repunit_all = 'Y' if not repunit or repunit in ('0', 'T', 'TODOS', 'TODAS') else 'N'
+    if repunit_all == 'Y':
+        repunit = ''
+
+    costcenter = str(
+        body.get('costcenter') or body.get('centrocosto') or body.get('centro_costo') or ''
+    ).strip()
+    flagcostcenter = str(
+        body.get('flagcostcenter') or body.get('costcenter_all') or ''
+    ).strip().upper()
+    if flagcostcenter not in ('Y', 'N'):
+        flagcostcenter = 'Y' if not costcenter or costcenter in ('0', 'T', 'TODOS', 'TODAS') else 'N'
+    if flagcostcenter == 'Y':
+        costcenter = ''
+
     return {
         'cia': cia,
         'period': period,
@@ -3612,6 +3633,10 @@ def _declaracion_afp_params_from_json(body):
         'payroll': payroll,
         'afp_all': afp_all,
         'afp': afp,
+        'repunit_all': repunit_all,
+        'repunit': repunit,
+        'flagcostcenter': flagcostcenter,
+        'costcenter': costcenter,
         'employee_all': employee_all,
         'employee': employee,
     }
@@ -3947,6 +3972,21 @@ def _declaracion_afp_ejecutar_listado(cursor, p):
     employee = str(p.get('employee') or '').strip() or None
     if employee_all == 'Y':
         employee = None
+
+    repunit_all = str(p.get('repunit_all') or 'Y').strip().upper()
+    if repunit_all not in ('Y', 'N'):
+        repunit_all = 'Y'
+    repunit = str(p.get('repunit') or '').strip() or None
+    if repunit_all == 'Y':
+        repunit = None
+
+    flagcostcenter = str(p.get('flagcostcenter') or 'Y').strip().upper()
+    if flagcostcenter not in ('Y', 'N'):
+        flagcostcenter = 'Y'
+    costcenter = str(p.get('costcenter') or '').strip() or None
+    if flagcostcenter == 'Y':
+        costcenter = None
+
     cursor.execute(
         "EXEC sp_pr_listado_declaracion_afp_web "
         "@cia=?, @period=?, @payroll_all=?, @payroll=?, "
@@ -3954,7 +3994,8 @@ def _declaracion_afp_ejecutar_listado(cursor, p):
         "@flagcostcenter=?, @costcenter=?, @employee_all=?, @employee=?",
         (
             p['cia'], p['period'], p['payroll_all'], p['payroll'] or None,
-            p['afp_all'], p['afp'] or None, 'Y', None, 'Y', None,
+            p['afp_all'], p['afp'] or None, repunit_all, repunit,
+            flagcostcenter, costcenter,
             employee_all, employee,
         ),
     )

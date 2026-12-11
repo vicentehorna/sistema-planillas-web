@@ -129,6 +129,20 @@
                     <option value="">Todos</option>
                 </select>
             </div>
+            {% if es_servigen %}
+            <div class="col-12 col-sm-6 col-md-4 col-lg-3" id="wrapCentroCostoAfp">
+                <label for="cboCentroCosto" class="form-label small fw-bold text-muted">Centro de Costo</label>
+                <select id="cboCentroCosto" class="form-select form-select-sm" disabled>
+                    <option value="">Todos</option>
+                </select>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4 col-lg-3" id="wrapUnidadAfp">
+                <label for="cboUnidad" class="form-label small fw-bold text-muted">Unidad</label>
+                <select id="cboUnidad" class="form-select form-select-sm" disabled>
+                    <option value="">Todos</option>
+                </select>
+            </div>
+            {% endif %}
             <div class="col-12 d-flex align-items-center flex-wrap gap-2 border-top pt-3 mt-1">
                 <button type="submit" class="btn btn-primary btn-sm px-4"><i class="bi bi-search"></i> Consultar</button>
                 <button type="button" class="btn btn-warning btn-sm px-4" id="btnValidarAfpnet" disabled>
@@ -236,6 +250,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='js/combos_carga.js') }}"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', async function () {
@@ -243,6 +258,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     const URL_VALIDAR = {{ url_for('api_declaracion_afp_validar_resumen') | tojson }};
     const URL_GENERAR = {{ url_for('api_declaracion_afp_generar_xlsx') | tojson }};
     const DEFAULT_CIA = 'BGT';
+    const ES_FILTRO_CC_UNIDAD = {{ (es_servigen|default(false))|tojson }};
     let lastRowsAfp = [];
     let lastValidacionesAfp = [];
 
@@ -281,8 +297,22 @@ document.addEventListener('DOMContentLoaded', async function () {
         return v ? 'N' : 'Y';
     }
 
+    function repunitAllFromCombo() {
+        if (!ES_FILTRO_CC_UNIDAD) return 'Y';
+        const cbo = document.getElementById('cboUnidad');
+        const v = String(cbo?.value || '').trim();
+        return v ? 'N' : 'Y';
+    }
+
+    function costcenterAllFromCombo() {
+        if (!ES_FILTRO_CC_UNIDAD) return 'Y';
+        const cbo = document.getElementById('cboCentroCosto');
+        const v = String(cbo?.value || '').trim();
+        return v ? 'N' : 'Y';
+    }
+
     function payloadFiltros() {
-        return {
+        const payload = {
             cia: document.getElementById('cboCompania').value.trim(),
             period: document.getElementById('cboPeriodo').value.trim(),
             payroll_all: payrollAllFromCombo(),
@@ -292,6 +322,13 @@ document.addEventListener('DOMContentLoaded', async function () {
             employee_all: employeeAllFromCombo(),
             employee: document.getElementById('cboTrabajador').value.trim()
         };
+        if (ES_FILTRO_CC_UNIDAD) {
+            payload.repunit_all = repunitAllFromCombo();
+            payload.repunit = String(document.getElementById('cboUnidad')?.value || '').trim();
+            payload.flagcostcenter = costcenterAllFromCombo();
+            payload.costcenter = String(document.getElementById('cboCentroCosto')?.value || '').trim();
+        }
+        return payload;
     }
 
     function seleccionarCompaniaInsensitive(select, codigoDeseado) {
@@ -811,11 +848,45 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
     }
 
+    async function cargarUnidades(preferido) {
+        if (!ES_FILTRO_CC_UNIDAD) return;
+        const cboUnidad = document.getElementById('cboUnidad');
+        if (!cboUnidad || typeof CombosCarga === 'undefined') return;
+        await CombosCarga.poblarConTodos('/api/selectores/unidades', cboUnidad, {
+            valorTodos: '',
+            textoTodos: 'Todos',
+            preferido: preferido || ''
+        });
+    }
+
+    async function cargarCentrosCosto(cia, preferido) {
+        if (!ES_FILTRO_CC_UNIDAD) return;
+        const cboCentroCosto = document.getElementById('cboCentroCosto');
+        if (!cboCentroCosto || typeof CombosCarga === 'undefined') return;
+        if (!cia) {
+            cboCentroCosto.innerHTML = '<option value="">Todos</option>';
+            cboCentroCosto.value = '';
+            cboCentroCosto.disabled = true;
+            return;
+        }
+        await CombosCarga.poblarConTodos(
+            `/api/selectores/costcenter?cia=${encodeURIComponent(cia)}`,
+            cboCentroCosto,
+            {
+                valorTodos: '',
+                textoTodos: 'Todos',
+                preferido: preferido || ''
+            }
+        );
+    }
+
     async function onCompaniaChange(cia, periodoGuardado, planillaGuardada, afpGuardada, employeeGuardado) {
         const cboPeriodo = document.getElementById('cboPeriodo');
         const cboPlanilla = document.getElementById('cboPlanilla');
         const cboAfp = document.getElementById('cboAfp');
         const cboTrabajador = document.getElementById('cboTrabajador');
+        const cboCentroCosto = document.getElementById('cboCentroCosto');
+        const cboUnidad = document.getElementById('cboUnidad');
 
         if (!cia) {
             cboPeriodo.innerHTML = '<option value="">Seleccione...</option>';
@@ -827,6 +898,14 @@ document.addEventListener('DOMContentLoaded', async function () {
             if (cboTrabajador) {
                 cboTrabajador.innerHTML = '<option value="">Todos</option>';
                 cboTrabajador.disabled = true;
+            }
+            if (cboCentroCosto) {
+                cboCentroCosto.innerHTML = '<option value="">Todos</option>';
+                cboCentroCosto.disabled = true;
+            }
+            if (cboUnidad) {
+                cboUnidad.innerHTML = '<option value="">Todos</option>';
+                cboUnidad.disabled = true;
             }
             return;
         }
@@ -848,10 +927,15 @@ document.addEventListener('DOMContentLoaded', async function () {
             if (opt) cboAfp.value = opt.value;
         }
 
-        await Promise.all([
+        const tareas = [
             cargarPeriodos(cia, cboPlanilla.value.trim(), periodoGuardado || ''),
             cargarTrabajadores(cia, cboPlanilla.value.trim(), employeeGuardado || '')
-        ]);
+        ];
+        if (ES_FILTRO_CC_UNIDAD) {
+            tareas.push(cargarCentrosCosto(cia, ''));
+            tareas.push(cargarUnidades(''));
+        }
+        await Promise.all(tareas);
     }
 
     async function ejecutarConsulta() {

@@ -30,7 +30,7 @@ CREATE OR ALTER PROCEDURE [dbo].[sp_pr_listado_declaracion_afp_web]
     @afp_all          CHAR(1)     = 'Y',
     @afp              VARCHAR(20) = NULL,
     @repunit_all      CHAR(1)     = 'Y',
-    @repunit          VARCHAR(4)  = NULL,
+    @repunit          VARCHAR(20) = NULL,
     @flagcostcenter   CHAR(1)     = 'Y',
     @costcenter       VARCHAR(20) = NULL,
     @employee_all     CHAR(1)     = 'Y',
@@ -431,6 +431,8 @@ BEGIN
             OR (EC.FlagFrecuencyType = 'T' AND LEFT(EC.PRPeriodStart, 6) = @period)
           )
       AND (@payroll_all = 'Y' OR EC.PayRollType = @payroll)
+      AND (@repunit_all = 'Y' OR LTRIM(RTRIM(ISNULL(P.ReplicationUnit, ''))) = @repunit)
+      AND (@flagcostcenter = 'Y' OR LTRIM(RTRIM(ISNULL(E.CostCenter, ''))) = @costcenter)
       AND (@employee_all = 'Y' OR EC.Person = @employee)
       AND NOT EXISTS (
             SELECT 1

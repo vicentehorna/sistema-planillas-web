@@ -296,6 +296,7 @@ def inject_now():
         'es_multi_cia_apertura': sql_db_l in _APERTURAR_MASIVO_DBS,
         'es_garc': sql_db_l == 'hm_garc',
         'es_globaltec': sql_db_l == 'hm_globaltec',
+        'es_detalle_grati': sql_db_l in ('hm_globaltec', 'hm_aricruz'),
         'es_zilicom': sql_db_l == 'hm_zilicom',
         'es_configuraciones_mapping2': sql_db_l in _CONFIGURACIONES_MAPPING2_DBS,
         'receta_only': es_vhornac,
@@ -30313,6 +30314,113 @@ def api_reporte_detalle_cts():
     except Exception:
         logging.exception("api_reporte_detalle_cts params=%s", params)
         return jsonify([])
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+@app.route('/gratificaciones/reporte_detalle_grati')
+@login_required
+def reporte_detalle_grati_page():
+    """Detalle de Gratificaciones (hm_globaltec / hm_aricruz)."""
+    try:
+        from database import get_active_database
+        bd = str(get_active_database() or '').strip().lower()
+    except Exception:
+        bd = ''
+    if bd not in ('hm_globaltec', 'hm_aricruz'):
+        abort(404)
+    return render_template('reporte_detalle_grati.html')
+
+
+@app.route('/api/reportes/detalle-grati', methods=['POST'])
+@login_required
+def api_reporte_detalle_grati():
+    """SP_PR_ReporteDetalleGratificacion @cia, @payrolltype, @period, @person."""
+    try:
+        from database import get_active_database
+        bd = str(get_active_database() or '').strip().lower()
+    except Exception:
+        bd = ''
+    if bd not in ('hm_globaltec', 'hm_aricruz'):
+        return jsonify([])
+    params = _report_params_from_json(request)
+    if not params:
+        return jsonify([])
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "EXEC SP_PR_ReporteDetalleGratificacion @cia=?, @payrolltype=?, @period=?, @person=?",
+            params,
+        )
+        columns, rows = _fetch_first_nonempty_resultset(cursor)
+        if not rows:
+            return jsonify([])
+        data = [{col: _jsonable_value(val) for col, val in zip(columns, row)} for row in rows]
+        return jsonify(data)
+    except Exception:
+        logging.exception("api_reporte_detalle_grati params=%s", params)
+        return jsonify([])
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+@app.route('/get_lista_detalle_grati', methods=['POST'])
+@login_required
+def get_lista_detalle_grati():
+    """sp_pr_listadodetallegrati_web — trabajadores con GRATIFICACION en el periodo."""
+    try:
+        from database import get_active_database
+        bd = str(get_active_database() or '').strip().lower()
+    except Exception:
+        bd = ''
+    if bd not in ('hm_globaltec', 'hm_aricruz'):
+        return jsonify([])
+    ensure_user_session()
+    body = request.get_json(silent=True) or {}
+    cia = str(body.get('cia') or session.get('company') or '').strip()
+    payroll_type = str(body.get('payroll_type') or body.get('payrolltype') or '').strip()
+    period = _normalize_pr_period(body.get('period'))
+    person = str(body.get('person') or '0').strip() or '0'
+    nombre = str(body.get('nombre') or body.get('busqueda') or body.get('name') or '').strip() or None
+    if not cia or not payroll_type or not period:
+        return jsonify({'error': 'Faltan compañía, tipo de planilla o periodo.'}), 400
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            'EXEC sp_pr_listadodetallegrati_web @cia=?, @payrolltype=?, @period=?, @person=?, @nombre=?',
+            (cia, payroll_type, period, person, nombre),
+        )
+        rows = _dicts_first_nonempty_resultset(cursor)
+        trabajadores = []
+        for r in rows:
+            fi = _jsonable_value(r.get('fechaingreso'))
+            fc = _jsonable_value(r.get('fechacese'))
+            trabajadores.append(
+                {
+                    'person': str(r.get('person') or '').strip(),
+                    'nombre': str(r.get('nombre') or '').strip(),
+                    'email': str(r.get('email') or '').strip(),
+                    'ingreso': fi if fi is not None else '',
+                    'cese': fc if fc is not None else '',
+                    'sex': r.get('sex', 0),
+                }
+            )
+        return jsonify(trabajadores)
+    except Exception as e:
+        logging.exception('get_lista_detalle_grati')
+        return jsonify({'error': str(e)}), 500
     finally:
         if conn:
             try:

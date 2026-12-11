@@ -987,7 +987,7 @@
                 {% set calculos_active = request.endpoint in ('aperturar_periodos_page', 'aperturar_periodos_masivo_page', 'procesar_planilla_page', 'procesar_planilla_masivo_page', 'reporte_log_calculo_page') %}
                 {% set show_calculos = can_menu('aperturar_periodos') or can_menu('aperturar_periodos_masivo') or can_menu('procesar_planilla') or can_menu('procesar_planilla_masivo') or can_menu('log_calculo') %}
                 {# Otros bloques de Procesos (PLAME, AFP, pagos, etc.) ya se ocultan con sus propios show_*; el título solo si hay al menos cálculos u otra opción típica de procesos #}
-                {% set show_procesos_titulo = show_calculos or can_menu('control_prestamos') or can_menu('plame_validar') or can_menu('plame_archivo_14') or can_menu('afpnet') or can_menu('pago_telecredito') or can_menu('formato_cts') or can_menu('formato_liquidacion') or can_menu('certificado_quinta') or can_menu('tregistro_importar') %}
+                {% set show_procesos_titulo = show_calculos or can_menu('control_prestamos') or can_menu('plame_validar') or can_menu('plame_archivo_14') or can_menu('afpnet') or can_menu('pago_telecredito') or can_menu('formato_cts') or can_menu('reporte_detalle_grati') or can_menu('formato_liquidacion') or can_menu('certificado_quinta') or can_menu('tregistro_importar') %}
                 {% if show_procesos_titulo %}
                 <li class="py-0">
                     <p class="sidebar-section-title px-3 mt-4 mb-0 text-uppercase fw-bold opacity-50">Procesos</p>
@@ -1695,6 +1695,32 @@
                         <li class="{{ 'active' if request.endpoint == 'plantilla_apertura_cts_page' else '' }}">
                             <a href="{{ url_for('plantilla_apertura_cts_page') }}" title="Plantilla Apertura">
                                 <i class="bi bi-file-earmark-spreadsheet"></i><span class="sidebar-link-text">Plantilla Apertura</span>
+                            </a>
+                        </li>
+                        {% endif %}
+                    </ul>
+                </li>
+                {% endif %}
+
+                {% set es_detalle_grati = (sql_database or '')|lower in ['hm_globaltec', 'hm_aricruz'] %}
+                {% set grati_active = request.endpoint in ('reporte_detalle_grati_page',) %}
+                {% set show_grati = es_detalle_grati and can_menu('reporte_detalle_grati') %}
+                {% if show_grati %}
+                <li class="sidebar-menu-parent {{ 'active' if grati_active else '' }}">
+                    <a href="#submenuGratificaciones"
+                       class="sidebar-parent-link"
+                       data-bs-toggle="collapse"
+                       aria-expanded="{{ 'true' if grati_active else 'false' }}"
+                       aria-controls="submenuGratificaciones"
+                       title="Gratificaciones">
+                        <i class="bi bi-gift"></i><span class="sidebar-link-text">Gratificaciones</span>
+                        <i class="bi bi-chevron-down sidebar-chevron" aria-hidden="true"></i>
+                    </a>
+                    <ul class="collapse list-unstyled sidebar-submenu {{ 'show' if grati_active else '' }}" id="submenuGratificaciones">
+                        {% if can_menu('reporte_detalle_grati') %}
+                        <li class="{{ 'active' if request.endpoint == 'reporte_detalle_grati_page' else '' }}">
+                            <a href="{{ url_for('reporte_detalle_grati_page') }}" title="Detalle de Gratificaciones">
+                                <i class="bi bi-table"></i><span class="sidebar-link-text">Detalle de Gratificaciones</span>
                             </a>
                         </li>
                         {% endif %}

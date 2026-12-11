@@ -58,6 +58,11 @@ begin
 		       or upper(ltrim(rtrim(Description))) = 'DESCUENTO DE PRESTAMO VACACIONES')
 		order by case when FormulaCode = 'PRESTAMOVAC' then 0 else 1 end, Concept
 
+	if @concept_prestamo_grati is null
+		select top 1 @concept_prestamo_grati = Concept
+		from PR_Concept where Company = @company and FormulaCode = 'DSCTO_GRATIF'
+		order by Concept
+
 	set @dias_susp = 	isnull((select sum(Days) from PR_EmployeeMedicalRest inner join PR_MedicalRestType on  (PR_EmployeeMedicalRest.MedicalRestType = PR_MedicalRestType.MedicalRestType
 							and PR_MedicalRestType.pdt = '01') where PR_EmployeeMedicalRest.Company = @company and PRPeriod = @period and Person = @person),0)
 

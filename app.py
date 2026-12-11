@@ -39904,6 +39904,96 @@ def api_vacaciones_generar_periodos():
                 pass
 
 
+@app.route('/api/vacaciones/actualizar-periodos-empresa', methods=['POST'])
+@login_required
+def api_vacaciones_actualizar_periodos_empresa():
+    """
+    Actualiza periodos vacacionales de toda la compañía filtrada:
+      1) sp_pr_actualizar_vacaciones_reingresantes_web (reingresantes)
+      2) sp_pr_generar_periodos_vacacionales_web (periodos faltantes / cupos)
+    """
+    body = request.get_json(silent=True) or {}
+    cia = str(body.get('cia') or body.get('company') or '').strip()
+    payrolltype = str(body.get('payrolltype') or body.get('payroll_type') or '0').strip() or '0'
+    solo_activos = str(body.get('solo_activos') or 'Y').strip().upper()[:1] or 'Y'
+    if solo_activos not in ('Y', 'N'):
+        solo_activos = 'Y'
+    xlastuser = _xlastuser_id()
+
+    if not cia:
+        return jsonify({"error": "Seleccione una compañía."}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        reing = {
+            'candidatos': 0,
+            'procesados': 0,
+            'errores': 0,
+            'mensaje': '',
+        }
+        cursor.execute(
+            "SELECT OBJECT_ID('dbo.sp_pr_actualizar_vacaciones_reingresantes_web','P')"
+        )
+        if cursor.fetchone()[0]:
+            cursor.execute(
+                "EXEC sp_pr_actualizar_vacaciones_reingresantes_web "
+                "@company=?, @personlist=NULL, @solo_desfase=?, @anio_reingreso=NULL, @xlastuser=?",
+                (cia, 'N', xlastuser),
+            )
+            rows_reing = _dicts_first_nonempty_resultset(cursor)
+            _drain_pyodbc_cursor(cursor)
+            if rows_reing:
+                r0 = rows_reing[0]
+                reing = {
+                    'candidatos': int(r0.get('candidatos') or 0),
+                    'procesados': int(r0.get('procesados') or 0),
+                    'errores': int(r0.get('errores') or 0),
+                    'mensaje': _jsonable_value(r0.get('mensaje') or ''),
+                }
+
+        cursor.execute(
+            "EXEC sp_pr_generar_periodos_vacacionales_web "
+            "@company=?, @payrolltype=?, @personlist=?, @solo_activos=?, @xlastuser=?",
+            (cia, payrolltype, None, solo_activos, xlastuser),
+        )
+        rows_gen = _dicts_first_nonempty_resultset(cursor)
+        _drain_pyodbc_cursor(cursor)
+        conn.commit()
+        g0 = rows_gen[0] if rows_gen else {}
+
+        return jsonify({
+            "ok": True,
+            "personas_procesadas": int(g0.get('personas_procesadas') or 0),
+            "periodos_creados": int(g0.get('periodos_creados') or 0),
+            "periodos_actualizados": int(g0.get('periodos_actualizados') or 0),
+            "reingresantes_candidatos": reing['candidatos'],
+            "reingresantes_procesados": reing['procesados'],
+            "reingresantes_errores": reing['errores'],
+            "mensaje": _jsonable_value(
+                g0.get('mensaje')
+                or reing.get('mensaje')
+                or 'Actualización de periodos concluida.'
+            ),
+        })
+    except Exception as e:
+        logging.exception("api_vacaciones_actualizar_periodos_empresa")
+        err = str(e)
+        if 'RAISERROR' in err or '50000' in err:
+            parts = err.split(']')
+            if len(parts) > 1:
+                err = parts[-1].strip(" ()'\"")
+        return jsonify({"error": err}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 @app.route('/api/vacaciones/guardar-detalle', methods=['POST'])
 @login_required
 def api_vacaciones_guardar_detalle():

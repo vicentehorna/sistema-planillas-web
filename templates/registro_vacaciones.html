@@ -433,9 +433,12 @@
                     <option value="N">No</option>
                 </select>
             </div>
-            <div class="col-6 col-md-3 col-lg-2">
+            <div class="col-12 col-md-6 col-lg-4 d-flex flex-wrap gap-2">
                 <button type="submit" class="btn btn-primary btn-sm px-4">
                     <i class="bi bi-search"></i> Consultar
+                </button>
+                <button type="button" id="btnActualizarPeriodosEmpresa" class="btn btn-outline-primary btn-sm px-3">
+                    <i class="bi bi-arrow-repeat"></i> Actualizar Periodos
                 </button>
             </div>
         </form>
@@ -1316,6 +1319,83 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
     }
 
+    async function actualizarPeriodosEmpresa() {
+        const cia = cboCia.value.trim();
+        if (!cia) {
+            mostrarError('Seleccione una compañía.');
+            return;
+        }
+        const ciaTexto = (cboCia.options[cboCia.selectedIndex]?.text || cia).trim();
+        const payroll = String(cboPlanilla.value || '0').trim() || '0';
+        const cesados = (cboCesados && cboCesados.value) ? cboCesados.value : 'T';
+        const soloActivos = cesados === 'N' ? 'Y' : 'N';
+
+        let ok = false;
+        if (window.HmUi && typeof HmUi.confirmar === 'function') {
+            ok = await HmUi.confirmar({
+                titulo: 'Actualizar periodos vacacionales',
+                mensaje:
+                    'Se actualizarán los periodos de TODOS los trabajadores de:\n' +
+                    ciaTexto +
+                    '\n\n• Genera periodos faltantes\n' +
+                    '• Actualiza reingresantes\n\n' +
+                    'El proceso puede demorar. ¿Desea continuar?',
+                textoOk: 'Actualizar',
+                textoCancelar: 'Cancelar',
+            });
+        } else {
+            ok = window.confirm(
+                '¿Actualizar periodos vacacionales de todos los trabajadores de ' + ciaTexto + '?'
+            );
+        }
+        if (!ok) return;
+
+        const btn = document.getElementById('btnActualizarPeriodosEmpresa');
+        const textoOriginal = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Actualizando...';
+        }
+        try {
+            const res = await fetch('/api/vacaciones/actualizar-periodos-empresa', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    cia,
+                    payrolltype: payroll,
+                    solo_activos: soloActivos,
+                }),
+            });
+            const data = await leerJson(res);
+            const msg = data.mensaje || 'Proceso concluido.';
+            const detalle = [
+                data.periodos_creados != null ? `creados: ${data.periodos_creados}` : '',
+                data.periodos_actualizados != null ? `actualizados: ${data.periodos_actualizados}` : '',
+                data.reingresantes_procesados != null ? `reingresantes: ${data.reingresantes_procesados}` : '',
+                data.reingresantes_errores ? `errores reingreso: ${data.reingresantes_errores}` : '',
+            ].filter(Boolean).join(', ');
+            if (window.HmUi && typeof HmUi.exito === 'function') {
+                HmUi.exito(detalle ? `${msg} (${detalle})` : msg);
+            } else {
+                alert(detalle ? `${msg} (${detalle})` : msg);
+            }
+            const personPrev = trabajadorActivo ? trabajadorActivo.person : '';
+            await cargarTrabajadores();
+            if (personPrev) {
+                const row = trabajadoresCache.find((x) => x.person === personPrev);
+                if (row) await seleccionarTrabajador(row);
+            }
+        } catch (err) {
+            console.error(err);
+            mostrarError(err.message);
+        } finally {
+            if (btn) {
+                btn.innerHTML = textoOriginal;
+                btn.disabled = false;
+            }
+        }
+    }
+
     await poblarSelect('/api/selectores/companias?filtro_usuario=1', cboCia);
     limpiarValorComboSiObsoleto(cboCia);
 
@@ -1442,6 +1522,10 @@ document.addEventListener('DOMContentLoaded', async function () {
     }
 
     document.getElementById('btnGenerarPeriodos').addEventListener('click', generarPeriodosVacacionales);
+    const btnActualizarPeriodosEmpresa = document.getElementById('btnActualizarPeriodosEmpresa');
+    if (btnActualizarPeriodosEmpresa) {
+        btnActualizarPeriodosEmpresa.addEventListener('click', actualizarPeriodosEmpresa);
+    }
 
     document.addEventListener('keydown', function (e) {
         if (!(e.ctrlKey || e.metaKey) || String(e.key || '').toLowerCase() !== 's') return;

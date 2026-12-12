@@ -1,9 +1,13 @@
 /*
     Promedio Vac: promedio de un concepto en un proceso y rango de periodos.
     Suma / mínimo / divisor variable: solo meses del rango desde ingreso/reingreso
-    (LEFT(PRPeriod,6) >= yyyymm de @fechaingreso). Meses previos al reingreso no cuentan.
+    (LEFT(PRPeriod,6) >= yyyymm de ISNULL(ReEntryDate, EntryDate)).
+    Meses previos al reingreso no cuentan.
     Divide entre @divisor si > 0; si no, entre meses del rango desde ingreso/reingreso.
-    Si menos de @valor_minimo meses (post-ingreso) tienen importe > 0, devuelve 0.
+    Si menos de @valor_minimo meses (post-reingreso) tienen importe > 0, devuelve 0.
+
+    La fecha de alta se resuelve siempre desde PR_Employee (reingreso si existe),
+    aunque el caller pase NULL o solo EntryDate.
 */
 CREATE OR ALTER FUNCTION [dbo].[f_getPromedioVac](
     @cia           VARCHAR(20),
@@ -24,12 +28,22 @@ BEGIN
     DECLARE @meses_positivos INT;
     DECLARE @meses_divisor   INT;
     DECLARE @hire_yyyymm     CHAR(6);
+    DECLARE @fi              DATETIME;
 
     IF ISNULL(LTRIM(RTRIM(@concept)), '') = ''
         RETURN 0;
 
     IF @period_begin IS NULL OR @period_end IS NULL
         RETURN 0;
+
+    -- Anclar a reingreso/ingreso del trabajador (fuente de verdad).
+    SELECT TOP 1 @fi = ISNULL(ReEntryDate, EntryDate)
+    FROM dbo.PR_Employee WITH (NOLOCK)
+    WHERE Company = @cia
+      AND Person = @person;
+
+    IF @fi IS NOT NULL
+        SET @fechaingreso = @fi;
 
     IF @fechaingreso IS NOT NULL
         SET @hire_yyyymm = LEFT(CONVERT(VARCHAR(8), CONVERT(DATE, @fechaingreso), 112), 6);

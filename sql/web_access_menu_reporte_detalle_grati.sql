@@ -1,6 +1,6 @@
 /*
     Menú Procesos → Gratificaciones → Detalle de Gratificaciones.
-    Idempotente. Desplegar inicialmente en hm_globaltec y hm_aricruz.
+    Idempotente. Desplegar en hm_globaltec, hm_aricruz, hm_ultra, hm_elclan.
 */
 SET NOCOUNT ON;
 

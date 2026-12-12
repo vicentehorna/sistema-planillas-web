@@ -296,7 +296,9 @@ def inject_now():
         'es_multi_cia_apertura': sql_db_l in _APERTURAR_MASIVO_DBS,
         'es_garc': sql_db_l == 'hm_garc',
         'es_globaltec': sql_db_l == 'hm_globaltec',
-        'es_detalle_grati': sql_db_l in ('hm_globaltec', 'hm_aricruz'),
+        'es_detalle_grati': sql_db_l in (
+            'hm_globaltec', 'hm_aricruz', 'hm_ultra', 'hm_elclan',
+        ),
         'es_servigen': sql_db_l == 'hm_servigen',
         'es_zilicom': sql_db_l == 'hm_zilicom',
         'es_configuraciones_mapping2': sql_db_l in _CONFIGURACIONES_MAPPING2_DBS,
@@ -30387,16 +30389,21 @@ def api_reporte_detalle_cts():
                 pass
 
 
+_DETALLE_GRATI_DBS = frozenset(
+    ('hm_globaltec', 'hm_aricruz', 'hm_ultra', 'hm_elclan')
+)
+
+
 @app.route('/gratificaciones/reporte_detalle_grati')
 @login_required
 def reporte_detalle_grati_page():
-    """Detalle de Gratificaciones (hm_globaltec / hm_aricruz)."""
+    """Detalle de Gratificaciones (globaltec / aricruz / ultra / elclan)."""
     try:
         from database import get_active_database
         bd = str(get_active_database() or '').strip().lower()
     except Exception:
         bd = ''
-    if bd not in ('hm_globaltec', 'hm_aricruz'):
+    if bd not in _DETALLE_GRATI_DBS:
         abort(404)
     return render_template('reporte_detalle_grati.html')
 
@@ -30410,7 +30417,7 @@ def api_reporte_detalle_grati():
         bd = str(get_active_database() or '').strip().lower()
     except Exception:
         bd = ''
-    if bd not in ('hm_globaltec', 'hm_aricruz'):
+    if bd not in _DETALLE_GRATI_DBS:
         return jsonify([])
     params = _report_params_from_json(request)
     if not params:
@@ -30448,7 +30455,7 @@ def get_lista_detalle_grati():
         bd = str(get_active_database() or '').strip().lower()
     except Exception:
         bd = ''
-    if bd not in ('hm_globaltec', 'hm_aricruz'):
+    if bd not in _DETALLE_GRATI_DBS:
         return jsonify([])
     ensure_user_session()
     body = request.get_json(silent=True) or {}

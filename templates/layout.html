@@ -1702,7 +1702,7 @@
                 </li>
                 {% endif %}
 
-                {% set es_detalle_grati = (sql_database or '')|lower in ['hm_globaltec', 'hm_aricruz'] %}
+                {% set es_detalle_grati = (sql_database or '')|lower in ['hm_globaltec', 'hm_aricruz', 'hm_ultra', 'hm_elclan'] %}
                 {% set grati_active = request.endpoint in ('reporte_detalle_grati_page',) %}
                 {% set show_grati = es_detalle_grati and can_menu('reporte_detalle_grati') %}
                 {% if show_grati %}

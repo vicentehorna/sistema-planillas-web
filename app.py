@@ -7936,6 +7936,16 @@ _FORMATO_LIQ_REMUNERACION_DEF_ZILICOM = (
     {'label': 'Promedio de Comisión', 'cts': 'LIQ_PROM_COMI_CTS', 'grati': 'LIQ_PROM_COMI_GRA', 'vaca': 'LIQ_PROM_COMI_VAC'},
 )
 
+# hm_globaltec: mismas filas/códigos; etiquetas Bono y Comisión.
+_FORMATO_LIQ_REMUNERACION_DEF_GLOBALTEC = (
+    {'label': 'Remuneración Básica', 'cts': 'BASICO_CTS', 'grati': 'BASICO_GRATI', 'vaca': 'BASICO_VACA'},
+    {'label': 'Asignación familiar', 'cts': 'ASIG_FAM_CTS', 'grati': 'ASIG_FAM_GRATI', 'vaca': 'ASIG_FAM_VACA'},
+    {'label': 'Sexto de Gratificación', 'cts': 'PROMEDIO_GRATI', 'grati': None, 'vaca': None},
+    {'label': 'Promedio Bono', 'cts': 'BONO_PROD_CTS', 'grati': 'BONO_PROD_GRATI', 'vaca': 'BONO_PROD_VAC'},
+    {'label': 'Promedios Horas Extras', 'cts': 'HRS_EXTRAS_25_CTS', 'grati': 'HRS_EXTRAS_25_GRA', 'vaca': 'HRS_EXTRAS_25_VAC'},
+    {'label': 'Promedio Comisión', 'cts': 'LIQ_PROM_COMI_CTS', 'grati': 'LIQ_PROM_COMI_GRA', 'vaca': 'LIQ_PROM_COMI_VAC'},
+)
+
 # hm_elclan: filas de promedios con labels y FormulaCodes propios.
 _FORMATO_LIQ_REMUNERACION_DEF_ELCLAN = (
     {'label': 'Remuneración Básica', 'cts': 'BASICO_CTS', 'grati': 'BASICO_GRATI', 'vaca': 'BASICO_VACA'},
@@ -7950,6 +7960,8 @@ _FORMATO_LIQ_REMUNERACION_DEF_ELCLAN = (
 def _formato_liquidacion_remuneracion_def():
     if _es_cliente_elclan():
         return _FORMATO_LIQ_REMUNERACION_DEF_ELCLAN
+    if _es_cliente_globaltec():
+        return _FORMATO_LIQ_REMUNERACION_DEF_GLOBALTEC
     if _es_cliente_zilicom():
         return _FORMATO_LIQ_REMUNERACION_DEF_ZILICOM
     return _FORMATO_LIQ_REMUNERACION_DEF

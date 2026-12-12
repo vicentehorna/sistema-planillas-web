@@ -1068,7 +1068,7 @@
                             </a>
                         </li>
                         {% endif %}
-                        {% if es_zilicom and can_menu('plame_config_14') %}
+                        {% if es_plame_config_14 and can_menu('plame_config_14') %}
                         <li class="{{ 'active' if request.endpoint == 'plame_config_14_page' else '' }}">
                             <a href="{{ url_for('plame_config_14_page') }}" title="Configurar Plame 14">
                                 <i class="bi bi-gear"></i><span class="sidebar-link-text">Configurar Plame 14</span>

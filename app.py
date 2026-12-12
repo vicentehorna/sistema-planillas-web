@@ -301,6 +301,7 @@ def inject_now():
         ),
         'es_servigen': sql_db_l == 'hm_servigen',
         'es_zilicom': sql_db_l == 'hm_zilicom',
+        'es_plame_config_14': sql_db_l in _PLAME_CONFIG_14_DBS,
         'es_configuraciones_mapping2': sql_db_l in _CONFIGURACIONES_MAPPING2_DBS,
         'receta_only': es_vhornac,
         'mostrar_menu_receta': es_vhornac,
@@ -4882,6 +4883,37 @@ _CONFIGURACIONES_MAPPING2_DBS = frozenset({
     'hm_ultra',
     'hm_zilicom',
 })
+
+# PLAME → Configurar Plame 14 (PR_CompanyPlame WH/HE).
+_PLAME_CONFIG_14_DBS = frozenset({
+    'hm_aci',
+    'hm_alamo',
+    'hm_aricruz',
+    'hm_credireport',
+    'hm_cristal',
+    'hm_divisa',
+    'hm_elclan',
+    'hm_garc',
+    'hm_globaltec',
+    'hm_lumat',
+    'hm_maritima',
+    'hm_ngservicios',
+    'hm_prescription',
+    'hm_quimica',
+    'hm_safari',
+    'hm_servigen',
+    'hm_ultra',
+    'hm_zilicom',
+})
+
+
+def _es_plame_config_14():
+    """True cuando la BD activa puede usar Configurar Plame 14."""
+    try:
+        from database import get_active_database
+        return str(get_active_database() or '').strip().lower() in _PLAME_CONFIG_14_DBS
+    except Exception:
+        return False
 
 # BDs donde el selector de compañías se filtra por SY_UserCompany (idcompany).
 _BDS_FILTRO_COMPANIAS_USERCOMPANY = frozenset({'hm_garc', 'hm_alamo'})
@@ -24113,8 +24145,8 @@ def plame_archivo14_page():
 @app.route('/plame/config-14')
 @login_required
 def plame_config_14_page():
-    if not _es_cliente_zilicom():
-        flash('Configurar Plame 14 solo está disponible en hm_zilicom.', 'warning')
+    if not _es_plame_config_14():
+        flash('Configurar Plame 14 no está disponible en esta base de datos.', 'warning')
         return redirect(url_for('plame_archivo14_page'))
     return render_template('plame_config_14.html')
 
@@ -26519,8 +26551,8 @@ def api_plame_validar_neto_r01():
 @login_required
 def api_plame_config_14_obtener():
     """sp_pr_companyplame14_obtener_web: conceptos WH/HE de Plame 14."""
-    if not _es_cliente_zilicom():
-        return jsonify({"error": "Configurar Plame 14 solo está disponible en hm_zilicom."}), 403
+    if not _es_plame_config_14():
+        return jsonify({"error": "Configurar Plame 14 no está disponible en esta base de datos."}), 403
     cia = str(request.args.get('cia') or '').strip()
     if not cia:
         return jsonify({"error": "Seleccione una compañía."}), 400
@@ -26559,8 +26591,8 @@ def api_plame_config_14_obtener():
 @login_required
 def api_plame_config_14_guardar():
     """sp_pr_companyplame14_guardar_web: reemplaza Plame 14 de la compañía."""
-    if not _es_cliente_zilicom():
-        return jsonify({"error": "Configurar Plame 14 solo está disponible en hm_zilicom."}), 403
+    if not _es_plame_config_14():
+        return jsonify({"error": "Configurar Plame 14 no está disponible en esta base de datos."}), 403
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or body.get('company') or '').strip()
     detalle_xml = body.get('detalle_xml')
@@ -26609,8 +26641,8 @@ def api_plame_config_14_guardar():
 @login_required
 def api_plame_config_14_replicar():
     """sp_pr_companyplame14_replicar_web: copia Plame 14 a demás empresas por FormulaCode."""
-    if not _es_cliente_zilicom():
-        return jsonify({"error": "Configurar Plame 14 solo está disponible en hm_zilicom."}), 403
+    if not _es_plame_config_14():
+        return jsonify({"error": "Configurar Plame 14 no está disponible en esta base de datos."}), 403
     body = request.get_json(silent=True) or {}
     cia = str(body.get('cia') or body.get('cia_origen') or body.get('company') or '').strip()
     if not cia:

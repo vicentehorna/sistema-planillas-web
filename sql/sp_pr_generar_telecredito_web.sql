@@ -6,7 +6,8 @@
     con los trabajadores seleccionados antes de ejecutar este SP.
     @todos_bancos: N = solo cuenta propia BCP/creditobank; Y = propia + interbancarios (CCI).
     @par_referencia: texto cabecera TXT (40 chars). Si vacío, usa PLANILLA HABERES + proceso.
-    Cuenta interbancaria (abrev B / descripción INTERBANCARIA) → siempre CCI (SocialAssistanceNumber) y tipo B,
+    Cuenta interbancaria (abrev B / INTERBANCARIA) → CCI (SocialAssistanceNumber;
+    si está vacío, SalaryAccount de 18+ dígitos) y tipo B,
     aunque el banco del trabajador coincida con creditobank.
     Mismo banco y cuenta propia → SalaryAccount (A/M/C/P); otro banco → CCI (B).
 */
@@ -122,9 +123,17 @@ BEGIN
             LEFT(
                 LTRIM(RTRIM(
                     CASE
+                        /* Interbancaria: CCI en SocialAssistanceNumber; si falta, SalaryAccount (20 dígitos). */
                         WHEN ISNULL(tat.abrev, '') = 'B'
                              OR UPPER(ISNULL(tat.description, '')) LIKE '%INTERBANCARIA%'
-                            THEN ISNULL(e.socialassistancenumber, '')
+                            THEN COALESCE(
+                                NULLIF(LTRIM(RTRIM(ISNULL(e.socialassistancenumber, ''))), ''),
+                                CASE
+                                    WHEN LEN(LTRIM(RTRIM(ISNULL(e.salaryaccount, '')))) >= 18
+                                    THEN LTRIM(RTRIM(e.salaryaccount))
+                                    ELSE ''
+                                END
+                            )
                         WHEN e.salarybank = m.creditobank
                             THEN ISNULL(e.salaryaccount, '')
                         ELSE ISNULL(e.socialassistancenumber, '')
@@ -220,7 +229,10 @@ BEGIN
                                 ISNULL(tat.abrev, '') = 'B'
                              OR UPPER(ISNULL(tat.description, '')) LIKE '%INTERBANCARIA%'
                             )
-                            AND ISNULL(e.socialassistancenumber, '') <> ''
+                            AND (
+                                ISNULL(e.socialassistancenumber, '') <> ''
+                             OR LEN(LTRIM(RTRIM(ISNULL(e.salaryaccount, '')))) >= 18
+                            )
                         )
                     )
                 )

@@ -170,7 +170,10 @@ BEGIN
                             ISNULL(tat.abrev, '') = 'B'
                          OR UPPER(ISNULL(tat.description, '')) LIKE '%INTERBANCARIA%'
                         )
-                        AND ISNULL(e.socialassistancenumber, '') <> ''
+                        AND (
+                            ISNULL(e.socialassistancenumber, '') <> ''
+                         OR LEN(LTRIM(RTRIM(ISNULL(e.salaryaccount, '')))) >= 18
+                        )
                     )
                 )
             )

@@ -132,9 +132,17 @@ BEGIN
             LEFT(
                 LTRIM(RTRIM(
                     CASE
+                        /* Interbancaria: CCI en SocialAssistanceNumber; si falta, SalaryAccount (20 dígitos). */
                         WHEN ISNULL(tat.abrev, '') = 'B'
                              OR UPPER(ISNULL(tat.description, '')) LIKE '%INTERBANCARIA%'
-                            THEN ISNULL(e.socialassistancenumber, '')
+                            THEN COALESCE(
+                                NULLIF(LTRIM(RTRIM(ISNULL(e.socialassistancenumber, ''))), ''),
+                                CASE
+                                    WHEN LEN(LTRIM(RTRIM(ISNULL(e.salaryaccount, '')))) >= 18
+                                    THEN LTRIM(RTRIM(e.salaryaccount))
+                                    ELSE ''
+                                END
+                            )
                         WHEN e.salarybank = m.creditobank
                             THEN ISNULL(e.salaryaccount, '')
                         ELSE ISNULL(e.socialassistancenumber, '')
@@ -226,7 +234,10 @@ BEGIN
                                 ISNULL(tat.abrev, '') = 'B'
                              OR UPPER(ISNULL(tat.description, '')) LIKE '%INTERBANCARIA%'
                             )
-                            AND ISNULL(e.socialassistancenumber, '') <> ''
+                            AND (
+                                ISNULL(e.socialassistancenumber, '') <> ''
+                             OR LEN(LTRIM(RTRIM(ISNULL(e.salaryaccount, '')))) >= 18
+                            )
                         )
                     )
                 )

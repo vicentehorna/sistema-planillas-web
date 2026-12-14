@@ -1266,14 +1266,50 @@ def _boleta_period_label(period_raw):
     return period or 'PERIODO'
 
 
-def _boleta_pdf_filename(person, period_raw, nombre=None):
-    """Nombre: boleta_JUAN_PEREZ_70978388_JUNIO2026.pdf"""
+def _boleta_resolve_process_shortname(cia, process, process_shortname=None):
+    """ShortName de PR_ProcessType (p. ej. GRATIFICACION). Acepta id o texto."""
+    sn = str(process_shortname or '').strip().upper()
+    if sn:
+        return sn
+    raw = str(process or '').strip()
+    if not raw:
+        return ''
+    up = raw.upper().replace(' ', '_')
+    # Si ya viene como nombre (no solo dígitos), úsalo.
+    if not raw.isdigit() and any(c.isalpha() for c in raw):
+        return up
+    conn = None
+    try:
+        conn = get_db_connection()
+        return _boleta_proceso_shortname(conn.cursor(), cia, process) or ''
+    except Exception:
+        logging.exception('_boleta_resolve_process_shortname process=%s', process)
+        return ''
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _boleta_pdf_filename(person, period_raw, nombre=None, process=None, process_shortname=None, cia=None):
+    """Nombre: boleta_JUAN_PEREZ_70978388_JUNIO2026.pdf
+
+    En hm_ultra + proceso GRATIFICACION: GRATIFICACION_JUAN_PEREZ_....pdf
+    """
     name_part = _boleta_filename_token(nombre, fallback='')
     person_part = _boleta_filename_token(person, fallback='PREVIEW')
     period_part = _boleta_period_label(period_raw)
+    prefix = 'boleta'
+    sn = str(process_shortname or '').strip().upper()
+    if not sn and _es_cliente_ultraseguros() and (process is not None or cia):
+        sn = _boleta_resolve_process_shortname(cia, process)
+    if _es_cliente_ultraseguros() and sn == 'GRATIFICACION':
+        prefix = 'GRATIFICACION'
     if name_part:
-        return f'boleta_{name_part}_{person_part}_{period_part}.pdf'
-    return f'boleta_{person_part}_{period_part}.pdf'
+        return f'{prefix}_{name_part}_{person_part}_{period_part}.pdf'
+    return f'{prefix}_{person_part}_{period_part}.pdf'
 
 
 def _merge_pdf_buffers(pdf_buffers):
@@ -6286,7 +6322,7 @@ def _html_botones_confirmacion_boleta(token, tipodoc='BOL'):
 
 
 def enviar_correo_boleta(destinatario, nombre_empleado, periodo, sexo, pdf_io, person=None,
-                         token_confirmacion=None):
+                         token_confirmacion=None, process=None, process_shortname=None, cia=None):
     """Envía boleta por Resend API con PDF adjunto (y botones de confirmación si hay token)."""
     if not destinatario or '@' not in str(destinatario):
         return False, "Sin correo"
@@ -6308,6 +6344,14 @@ def enviar_correo_boleta(destinatario, nombre_empleado, periodo, sexo, pdf_io, p
         if token_confirmacion
         else ''
     )
+    adjunto_nombre = _boleta_pdf_filename(
+        person,
+        periodo,
+        nombre=nombre_empleado,
+        process=process,
+        process_shortname=process_shortname,
+        cia=cia,
+    )
 
     try:
         params = {
@@ -6323,7 +6367,7 @@ def enviar_correo_boleta(destinatario, nombre_empleado, periodo, sexo, pdf_io, p
             "attachments": [
                 {
                     "content": pdf_base64,
-                    "filename": _boleta_pdf_filename(person, periodo, nombre=nombre_empleado),
+                    "filename": adjunto_nombre,
                 }
             ],
         }
@@ -33070,11 +33114,13 @@ def preview_boleta():
     person = str(params.get('person') or '').strip()
     period = _normalize_pr_period(params.get('period'))
     nombre = str(params.get('nombre') or '').strip()
+    cia = str(params.get('cia') or '').strip()
+    process = str(params.get('process') or params.get('processtype') or '').strip()
     try:
         pdf_buffer = generar_pdf_en_memoria({
-            'cia': str(params.get('cia') or '').strip(),
+            'cia': cia,
             'payroll_type': str(params.get('payroll_type') or '').strip(),
-            'process': str(params.get('process') or params.get('processtype') or '').strip(),
+            'process': process,
             'period': period,
             'person': person,
             'sin_firma': params.get('sin_firma') if params.get('sin_firma') is not None else params.get('sinfirma'),
@@ -33088,7 +33134,9 @@ def preview_boleta():
         pdf_buffer,
         mimetype='application/pdf',
         as_attachment=False,
-        download_name=_boleta_pdf_filename(person, period, nombre=nombre),
+        download_name=_boleta_pdf_filename(
+            person, period, nombre=nombre, process=process, cia=cia
+        ),
     )
     # Evitar que el navegador reutilice un PDF viejo (p.ej. GRATIFICACION) al cambiar de proceso.
     resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
@@ -33141,6 +33189,7 @@ def procesar_boletas_masivo():
             if pid_map:
                 by_person[pid_map] = e
 
+        process_sn = _boleta_resolve_process_shortname(cia, process)
         generadas = 0
         omitidas = 0
         pdf_parts = []
@@ -33162,7 +33211,14 @@ def procesar_boletas_masivo():
                     emp_nombre = str(emp.get('nombre') or emp.get('Name') or '').strip()
                     pdf_parts.append(
                         (
-                            _boleta_pdf_filename(pid, period, nombre=emp_nombre),
+                            _boleta_pdf_filename(
+                                pid,
+                                period,
+                                nombre=emp_nombre,
+                                process=process,
+                                process_shortname=process_sn,
+                                cia=cia,
+                            ),
                             pdf_data.getvalue(),
                         )
                     )
@@ -33274,6 +33330,7 @@ def descargar_zip_boletas():
             flash('La selección no contiene boletas válidas para el periodo indicado.', 'warning')
             return redirect(url_for('generar_boletas_page'))
 
+    process_sn = _boleta_resolve_process_shortname(cia, processtype)
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
         for emp in empleados:
@@ -33291,7 +33348,14 @@ def descargar_zip_boletas():
                 }
                 pdf_io = generar_pdf_en_memoria(params)
                 emp_nombre = str(emp.get('nombre') or emp.get('fullname') or '').strip()
-                nombre_pdf = _boleta_pdf_filename(person_id, period, nombre=emp_nombre)
+                nombre_pdf = _boleta_pdf_filename(
+                    person_id,
+                    period,
+                    nombre=emp_nombre,
+                    process=processtype,
+                    process_shortname=process_sn,
+                    cia=cia,
+                )
                 zip_file.writestr(nombre_pdf, pdf_io.getvalue())
             except Exception as e:
                 logging.exception('descargar_zip_boletas persona=%s', person_id)
@@ -33347,6 +33411,7 @@ def enviar_boletas_masivo():
         return jsonify({'error': 'No hay códigos de empleado válidos.'}), 400
 
     con_confirmacion = _confirmacion_boleta_habilitada()
+    process_sn = _boleta_resolve_process_shortname(cia, process)
 
     def generar_progreso_envio():
         from database import preparar_confirmacion_boleta, revertir_preparacion_confirmacion
@@ -33376,6 +33441,14 @@ def enviar_boletas_masivo():
                         'sin_firma': '1' if sin_firma else '0',
                     }
                 )
+                nombre_pdf = _boleta_pdf_filename(
+                    emp_code,
+                    period,
+                    nombre=emp_nombre,
+                    process=process,
+                    process_shortname=process_sn,
+                    cia=cia,
+                )
                 if con_confirmacion:
                     confirmacion = preparar_confirmacion_boleta(
                         company=cia,
@@ -33384,7 +33457,7 @@ def enviar_boletas_masivo():
                         payrolltype=payroll_type,
                         processtype=process,
                         userid=_xlastuser_id() or 'WEB',
-                        filename=_boleta_pdf_filename(emp_code, period, nombre=emp_nombre),
+                        filename=nombre_pdf,
                     )
                     if not confirmacion:
                         logging.warning(
@@ -33404,6 +33477,9 @@ def enviar_boletas_masivo():
                         if confirmacion and confirmacion.get('estado') == 0
                         else None
                     ),
+                    process=process,
+                    process_shortname=process_sn,
+                    cia=cia,
                 )
                 if exito:
                     enviados += 1
@@ -33420,9 +33496,7 @@ def enviar_boletas_masivo():
                             payrolltype=payroll_type,
                             processtype=process,
                             userid=_xlastuser_id() or 'WEB',
-                            filename=_boleta_pdf_filename(
-                                emp_code, period, nombre=emp_nombre
-                            ),
+                            filename=nombre_pdf,
                             tipodoc='BOL',
                         )
                         if not ok_fecha:
@@ -33651,12 +33725,20 @@ def subir_boletas_portal():
             )
         """
 
+        process_sn = _boleta_resolve_process_shortname(cia, process)
         registrados = []
         errores = []
         for emp_code in ids:
             emp = by_person.get(emp_code, {})
             emp_nombre = str(emp.get('nombre') or emp.get('fullname') or '').strip()
-            filename = _boleta_pdf_filename(emp_code, period, nombre=emp_nombre)
+            filename = _boleta_pdf_filename(
+                emp_code,
+                period,
+                nombre=emp_nombre,
+                process=process,
+                process_shortname=process_sn,
+                cia=cia,
+            )
             try:
                 cursor.execute(
                     insert_sql,

@@ -129,27 +129,20 @@ BEGIN
     DetalleBase AS (
         SELECT
             e.person,
-            LEFT(
-                LTRIM(RTRIM(
-                    CASE
-                        /* Interbancaria: CCI en SocialAssistanceNumber; si falta, SalaryAccount (20 dígitos). */
-                        WHEN ISNULL(tat.abrev, '') = 'B'
-                             OR UPPER(ISNULL(tat.description, '')) LIKE '%INTERBANCARIA%'
-                            THEN COALESCE(
-                                NULLIF(LTRIM(RTRIM(ISNULL(e.socialassistancenumber, ''))), ''),
-                                CASE
-                                    WHEN LEN(LTRIM(RTRIM(ISNULL(e.salaryaccount, '')))) >= 18
-                                    THEN LTRIM(RTRIM(e.salaryaccount))
-                                    ELSE ''
-                                END
-                            )
-                        WHEN e.salarybank = m.creditobank
-                            THEN ISNULL(e.salaryaccount, '')
-                        ELSE ISNULL(e.socialassistancenumber, '')
-                    END
-                )),
-                20
-            ) AS cuenta,
+            CASE
+                /* Interbancaria: CCI solo dígitos, exactamente 20 (SAN o SalaryAccount). */
+                WHEN ISNULL(tat.abrev, '') = 'B'
+                     OR UPPER(ISNULL(tat.description, '')) LIKE '%INTERBANCARIA%'
+                THEN CASE
+                    WHEN LEN(cci.cci_digits) = 20
+                     AND cci.cci_digits NOT LIKE '%[^0-9]%'
+                    THEN cci.cci_digits
+                    ELSE ''
+                END
+                WHEN e.salarybank = m.creditobank
+                THEN LEFT(LTRIM(RTRIM(ISNULL(e.salaryaccount, ''))), 20)
+                ELSE LEFT(LTRIM(RTRIM(ISNULL(e.socialassistancenumber, ''))), 20)
+            END AS cuenta,
             CASE
                 WHEN ISNULL(tat.abrev, '') = 'B'
                      OR UPPER(ISNULL(tat.description, '')) LIKE '%INTERBANCARIA%'
@@ -210,6 +203,21 @@ BEGIN
             LEFT JOIN TE_accounttype tat ON tat.AccountType = e.SalaryAccountType
             LEFT JOIN SY_PersonDocumentType pdt
                 ON pdt.PersonDocumentType = sp.EmployeeDocumentType
+            OUTER APPLY (
+                SELECT
+                    /* Solo dígitos; CCI interbancaria BCP = 20. */
+                    REPLACE(REPLACE(REPLACE(REPLACE(
+                        COALESCE(
+                            NULLIF(LTRIM(RTRIM(ISNULL(e.socialassistancenumber, ''))), ''),
+                            CASE
+                                WHEN LEN(LTRIM(RTRIM(ISNULL(e.salaryaccount, '')))) >= 18
+                                THEN LTRIM(RTRIM(e.salaryaccount))
+                                ELSE ''
+                            END
+                        ),
+                        ' ', ''
+                    ), '-', ''), '.', ''), '/', '') AS cci_digits
+            ) cci
         WHERE LTRIM(RTRIM(ISNULL(sp.ReplicationUnit, ''))) = @par_replicationunit
           AND ISNULL(m.creditobank, '') <> ''
           AND (

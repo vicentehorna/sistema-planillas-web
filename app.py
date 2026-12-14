@@ -1267,7 +1267,11 @@ def _boleta_period_label(period_raw):
 
 
 def _boleta_resolve_process_shortname(cia, process, process_shortname=None):
-    """ShortName de PR_ProcessType (p. ej. GRATIFICACION). Acepta id o texto."""
+    """ShortName de PR_ProcessType (p. ej. GRATIFICACION). Acepta id o texto.
+
+    Los ProcessType en clientes suelen ser alfanuméricos (SB010000… / BGT 000…),
+    no solo dígitos: siempre intentar lookup en BD cuando hay cia.
+    """
     sn = str(process_shortname or '').strip().upper()
     if sn:
         return sn
@@ -1275,22 +1279,26 @@ def _boleta_resolve_process_shortname(cia, process, process_shortname=None):
     if not raw:
         return ''
     up = raw.upper().replace(' ', '_')
-    # Si ya viene como nombre (no solo dígitos), úsalo.
-    if not raw.isdigit() and any(c.isalpha() for c in raw):
+    # Texto puro (sin dígitos) → ya es ShortName (p. ej. GRATIFICACION).
+    if any(c.isalpha() for c in raw) and not any(c.isdigit() for c in raw):
         return up
-    conn = None
-    try:
-        conn = get_db_connection()
-        return _boleta_proceso_shortname(conn.cursor(), cia, process) or ''
-    except Exception:
-        logging.exception('_boleta_resolve_process_shortname process=%s', process)
-        return ''
-    finally:
-        if conn:
-            try:
-                conn.close()
-            except Exception:
-                pass
+    # Id de proceso (con dígitos): resolver ShortName en PR_ProcessType.
+    if cia:
+        conn = None
+        try:
+            conn = get_db_connection()
+            found = _boleta_proceso_shortname(conn.cursor(), cia, process) or ''
+            if found:
+                return found
+        except Exception:
+            logging.exception('_boleta_resolve_process_shortname process=%s', process)
+        finally:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return ''
 
 
 def _boleta_pdf_filename(person, period_raw, nombre=None, process=None, process_shortname=None, cia=None):

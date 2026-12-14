@@ -1580,12 +1580,16 @@ def _require_enviar_email_habilitado(cia):
 
 
 def _usa_ingresos_config_formato_liquidacion():
-    """Ingresos del formato vía flag Formato Liquidacion (alamo / maritima / lumat / divisa)."""
+    """Ingresos del formato vía flag Formato Liquidacion.
+
+    Clientes: alamo / maritima / lumat / divisa / zilicom.
+    """
     return (
         _es_cliente_alamo()
         or _es_cliente_maritima()
         or _es_cliente_lumat()
         or _es_cliente_divisa()
+        or _es_cliente_zilicom()
     )
 
 

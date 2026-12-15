@@ -5468,43 +5468,28 @@ def _normalize_telecredito_referencia(raw, max_len=40):
 
 
 def _telecredito_reparar_cabecera_bcp(linea):
-    """Corrige el corrimiento conocido: un '1' extra entre cantidad (6) y fecha (8).
+    """Solo hm_alamo / pago por unidad: quita un '1' espurio entre cantidad y fecha.
 
-    Layout válido (113): 1 + cant6 + fecha8 + subtipo1 + tipoCta1 + moneda4 + cta20 + monto17 + ref40 + chk15.
-    El TXT INFI malo tenía len 114 con '1' (default haberes) insertado antes de la fecha.
+    Layout estándar (113): 1 + cant6 + fecha8 + subtipo1 + tipoCta1 + moneda4 + cta20 + monto17 + ref40 + chk15.
     """
     s = str(linea or '').rstrip('\r\n')
     if not s.startswith('1') or len(s) < 20:
         return s
     if len(s) == 113 and s[7:9].isdigit() and s[7] == '2':
         return s
-    # 1 + 6 cant + '1' espurio + fecha 20xxxxxx...
     if len(s) == 114 and s[7] == '1' and s[8:10].isdigit() and s[8] == '2':
         fixed = s[:7] + s[8:]
         if len(fixed) == 113 and fixed[7] == '2':
             logging.warning(
-                '[telecredito] cabecera len=114 reparada (quitió 1 extra entre cantidad y fecha)'
+                '[telecredito alamo] cabecera len=114 reparada (quitió 1 extra entre cantidad y fecha)'
             )
             return fixed
     return s
 
 
 def _telecredito_validar_cabecera_bcp(linea):
-    """True si la cabecera haberes BCP tiene estructura mínima válida.
-
-    Acepta:
-    - Formato estándar (113): empieza con '1', fecha AAAAMMDD, tipo cta C/M.
-    - Formato corporativo hm_globaltec (107): empieza con '#1H' + tipo cta C/M.
-    """
+    """Solo hm_alamo / pago por unidad: cabecera estándar BCP (113) mínima válida."""
     s = str(linea or '').rstrip('\r\n')
-    # BCP corporativo (FlagBcpCorporativo=Y en hm_globaltec)
-    if s.startswith('#1H'):
-        if len(s) != 107:
-            return False
-        if len(s) < 4 or s[3] not in ('C', 'M'):
-            return False
-        return True
-    # Formato estándar Telecrédito haberes
     if len(s) != 113 or not s.startswith('1'):
         return False
     if s[7:9] < '20' or not s[7:15].isdigit():
@@ -28294,12 +28279,6 @@ def api_pago_haberes_telecredito_generar_txt():
             txt = str(r.get('linea_txt') or '').rstrip('\r\n')
             if txt:
                 lineas.append(txt)
-        if lineas:
-            lineas[0] = _telecredito_reparar_cabecera_bcp(lineas[0])
-            if not _telecredito_validar_cabecera_bcp(lineas[0]):
-                return jsonify({
-                    "error": "Cabecera Telecrédito BCP inválida (estructura). Regenere o revise subtipo/cuenta origen."
-                }), 500
 
         detalle_count = max(len(lineas) - 1, 0)
         t_done = time.perf_counter()

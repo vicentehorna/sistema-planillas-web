@@ -5490,8 +5490,21 @@ def _telecredito_reparar_cabecera_bcp(linea):
 
 
 def _telecredito_validar_cabecera_bcp(linea):
-    """True si la cabecera haberes BCP tiene estructura mínima válida."""
+    """True si la cabecera haberes BCP tiene estructura mínima válida.
+
+    Acepta:
+    - Formato estándar (113): empieza con '1', fecha AAAAMMDD, tipo cta C/M.
+    - Formato corporativo hm_globaltec (107): empieza con '#1H' + tipo cta C/M.
+    """
     s = str(linea or '').rstrip('\r\n')
+    # BCP corporativo (FlagBcpCorporativo=Y en hm_globaltec)
+    if s.startswith('#1H'):
+        if len(s) != 107:
+            return False
+        if len(s) < 4 or s[3] not in ('C', 'M'):
+            return False
+        return True
+    # Formato estándar Telecrédito haberes
     if len(s) != 113 or not s.startswith('1'):
         return False
     if s[7:9] < '20' or not s[7:15].isdigit():

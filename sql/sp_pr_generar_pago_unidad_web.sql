@@ -48,6 +48,8 @@ BEGIN
     DECLARE @cuenta_origen   VARCHAR(20);
     DECLARE @tipo_cta_origen VARCHAR(1);
     DECLARE @ref_planilla    VARCHAR(40);
+    DECLARE @unidad_label    VARCHAR(40);
+    DECLARE @ref_base        VARCHAR(40);
     DECLARE @total_reg       INT;
     DECLARE @monto_total     DECIMAL(18, 2);
     DECLARE @checksum        BIGINT;
@@ -63,9 +65,17 @@ BEGIN
     SET @moneda_txt = CASE WHEN @par_currency = 'EX' THEN '1001' ELSE '0001' END;
     SET @tipo_cta_origen = 'C';
 
-    SELECT @cuenta_origen = LEFT(LTRIM(RTRIM(ISNULL(ru.bcpAccount, ''))), 20)
+    SELECT
+        @cuenta_origen = LEFT(LTRIM(RTRIM(ISNULL(ru.bcpAccount, ''))), 20),
+        @unidad_label = LEFT(
+            NULLIF(LTRIM(RTRIM(ISNULL(ru.Description, ''))), ''),
+            20
+        )
     FROM SY_ReplicationUnit ru (NOLOCK)
     WHERE ru.ReplicationUnit = @par_replicationunit;
+
+    IF NULLIF(LTRIM(RTRIM(ISNULL(@unidad_label, ''))), '') IS NULL
+        SET @unidad_label = LEFT(LTRIM(RTRIM(ISNULL(@par_replicationunit, ''))), 20);
 
     IF NULLIF(LTRIM(RTRIM(ISNULL(@cuenta_origen, ''))), '') IS NULL
     BEGIN
@@ -86,13 +96,21 @@ BEGIN
     IF @tipo_proceso NOT IN ('G', 'V', 'M', 'P', 'T', '4', '0', 'X', 'Z', '1')
         SET @tipo_proceso = '1';
 
+    /* Base: referencia UI o PLANILLA HABERES + proceso. Siempre anteponer unidad (ej. MIN ...). */
     IF @par_referencia <> ''
-        SET @ref_planilla = LEFT(@par_referencia, 40);
+        SET @ref_base = LEFT(@par_referencia, 40);
     ELSE
-        SET @ref_planilla = LEFT('PLANILLA HABERES ' + @proceso_desc, 40);
+        SET @ref_base = LEFT('PLANILLA HABERES ' + ISNULL(@proceso_desc, ''), 40);
 
-    IF @ref_planilla IS NULL OR LTRIM(RTRIM(@ref_planilla)) = ''
-        SET @ref_planilla = 'PLANILLA HABERES';
+    IF @ref_base IS NULL OR LTRIM(RTRIM(@ref_base)) = ''
+        SET @ref_base = 'PLANILLA HABERES';
+
+    IF NULLIF(LTRIM(RTRIM(ISNULL(@unidad_label, ''))), '') IS NOT NULL
+        AND LEFT(UPPER(LTRIM(@ref_base)) + ' ', LEN(LTRIM(@unidad_label)) + 1)
+            <> UPPER(LTRIM(@unidad_label)) + ' '
+        SET @ref_planilla = LEFT(LTRIM(@unidad_label) + ' ' + LTRIM(@ref_base), 40);
+    ELSE
+        SET @ref_planilla = LEFT(@ref_base, 40);
 
     ;WITH PersonasSel AS (
         SELECT DISTINCT LTRIM(RTRIM(tp.person)) AS person

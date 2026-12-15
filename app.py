@@ -5467,6 +5467,40 @@ def _normalize_telecredito_referencia(raw, max_len=40):
     return s[:max_len]
 
 
+def _telecredito_reparar_cabecera_bcp(linea):
+    """Corrige el corrimiento conocido: un '1' extra entre cantidad (6) y fecha (8).
+
+    Layout válido (113): 1 + cant6 + fecha8 + subtipo1 + tipoCta1 + moneda4 + cta20 + monto17 + ref40 + chk15.
+    El TXT INFI malo tenía len 114 con '1' (default haberes) insertado antes de la fecha.
+    """
+    s = str(linea or '').rstrip('\r\n')
+    if not s.startswith('1') or len(s) < 20:
+        return s
+    if len(s) == 113 and s[7:9].isdigit() and s[7] == '2':
+        return s
+    # 1 + 6 cant + '1' espurio + fecha 20xxxxxx...
+    if len(s) == 114 and s[7] == '1' and s[8:10].isdigit() and s[8] == '2':
+        fixed = s[:7] + s[8:]
+        if len(fixed) == 113 and fixed[7] == '2':
+            logging.warning(
+                '[telecredito] cabecera len=114 reparada (quitió 1 extra entre cantidad y fecha)'
+            )
+            return fixed
+    return s
+
+
+def _telecredito_validar_cabecera_bcp(linea):
+    """True si la cabecera haberes BCP tiene estructura mínima válida."""
+    s = str(linea or '').rstrip('\r\n')
+    if len(s) != 113 or not s.startswith('1'):
+        return False
+    if s[7:9] < '20' or not s[7:15].isdigit():
+        return False
+    if s[16] not in ('C', 'M'):
+        return False
+    return True
+
+
 def _telecredito_params_from_json(body):
     """Parámetros comunes para listado y generación Telecrédito BCP."""
     body = body or {}
@@ -28247,6 +28281,12 @@ def api_pago_haberes_telecredito_generar_txt():
             txt = str(r.get('linea_txt') or '').rstrip('\r\n')
             if txt:
                 lineas.append(txt)
+        if lineas:
+            lineas[0] = _telecredito_reparar_cabecera_bcp(lineas[0])
+            if not _telecredito_validar_cabecera_bcp(lineas[0]):
+                return jsonify({
+                    "error": "Cabecera Telecrédito BCP inválida (estructura). Regenere o revise subtipo/cuenta origen."
+                }), 500
 
         detalle_count = max(len(lineas) - 1, 0)
         t_done = time.perf_counter()
@@ -28621,6 +28661,13 @@ def api_pago_haberes_pago_unidad_generar_zip():
                     lineas.append(txt)
             if len(lineas) < 2:
                 omitidas.append({"unidad": unidad, "motivo": "sin líneas de detalle"})
+                continue
+            lineas[0] = _telecredito_reparar_cabecera_bcp(lineas[0])
+            if not _telecredito_validar_cabecera_bcp(lineas[0]):
+                omitidas.append({
+                    "unidad": unidad,
+                    "motivo": "cabecera Telecrédito BCP inválida (estructura)",
+                })
                 continue
             contenido = '\r\n'.join(lineas) + '\r\n'
             fname = _pago_unidad_filename(

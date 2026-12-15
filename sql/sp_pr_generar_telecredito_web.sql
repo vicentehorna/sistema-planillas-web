@@ -39,9 +39,9 @@ BEGIN
     END
 
     DECLARE @moneda_txt      VARCHAR(4);
-    DECLARE @tipo_proceso    CHAR(1);
+    DECLARE @tipo_proceso    VARCHAR(1);
     DECLARE @cuenta_origen   VARCHAR(20);
-    DECLARE @tipo_cta_origen CHAR(1);
+    DECLARE @tipo_cta_origen VARCHAR(1);
     DECLARE @ref_planilla    VARCHAR(40);
     DECLARE @concepto_desc   VARCHAR(40);
     DECLARE @total_reg       INT;
@@ -384,9 +384,9 @@ BEGIN
         '1' +
         RIGHT(REPLICATE('0', 6) + CAST(@total_reg AS VARCHAR(10)), 6) +
         CONVERT(VARCHAR(8), @par_paydate, 112) +
-        @tipo_proceso +
-        @tipo_cta_origen +
-        @moneda_txt +
+        LEFT(ISNULL(@tipo_proceso, '1'), 1) +
+        LEFT(ISNULL(@tipo_cta_origen, 'C'), 1) +
+        LEFT(ISNULL(@moneda_txt, '0001') + '0001', 4) +
         LEFT(ISNULL(@cuenta_origen, '') + REPLICATE(' ', 20), 20) +
         RIGHT(REPLICATE('0', 14) + CAST(CAST(ROUND(ISNULL(@monto_total, 0), 2, 0) AS BIGINT) AS VARCHAR(20)), 14) +
         '.' +
@@ -401,6 +401,19 @@ BEGIN
         ) +
         LEFT(ISNULL(@ref_planilla, '') + REPLICATE(' ', 40), 40) +
         RIGHT(REPLICATE('0', 15) + CAST(ISNULL(@checksum, 0) AS VARCHAR(20)), 15);
+
+    /* Evita cabeceras corridas (p.ej. len 114 con dígito extra antes de la fecha). */
+    IF LEN(@linea_cabecera) <> 113
+       OR SUBSTRING(@linea_cabecera, 8, 2) NOT LIKE '2[0-9]'
+       OR SUBSTRING(@linea_cabecera, 17, 1) NOT IN ('C', 'M')
+    BEGIN
+        RAISERROR(
+            'Cabecera Telecrédito BCP inválida (len/fecha/tipo cta). No se genera el TXT.',
+            16,
+            1
+        );
+        RETURN;
+    END;
 
     SELECT orden, linea_txt
     FROM (

@@ -44,9 +44,9 @@ BEGIN
     END;
 
     DECLARE @moneda_txt      VARCHAR(4);
-    DECLARE @tipo_proceso    CHAR(1);
+    DECLARE @tipo_proceso    VARCHAR(1);
     DECLARE @cuenta_origen   VARCHAR(20);
-    DECLARE @tipo_cta_origen CHAR(1);
+    DECLARE @tipo_cta_origen VARCHAR(1);
     DECLARE @ref_planilla    VARCHAR(40);
     DECLARE @total_reg       INT;
     DECLARE @monto_total     DECIMAL(18, 2);
@@ -54,6 +54,11 @@ BEGIN
     DECLARE @linea_cabecera  VARCHAR(500);
     DECLARE @cta_chk         VARCHAR(20);
     DECLARE @parte_chk       VARCHAR(30);
+    DECLARE @cant_txt        VARCHAR(6);
+    DECLARE @fecha_txt       VARCHAR(8);
+    DECLARE @monto_ent       VARCHAR(14);
+    DECLARE @monto_dec       VARCHAR(2);
+    DECLARE @chk_txt         VARCHAR(15);
 
     SET @moneda_txt = CASE WHEN @par_currency = 'EX' THEN '1001' ELSE '0001' END;
     SET @tipo_cta_origen = 'C';
@@ -68,13 +73,18 @@ BEGIN
         RETURN;
     END;
 
+    SET @tipo_proceso = NULL;
     SELECT TOP 1
         @tipo_proceso = LEFT(LTRIM(RTRIM(ISNULL(CAST(pt.subtype AS VARCHAR(10)), ''))), 1)
     FROM PR_ProcessType pt (NOLOCK)
     WHERE LTRIM(RTRIM(ISNULL(pt.Description, ''))) = @proceso_desc
     ORDER BY pt.Company;
 
-    IF @tipo_proceso IS NULL OR @tipo_proceso = '' SET @tipo_proceso = '1';
+    /* Subtipo BCP haberes: G V M P T 4 0 X Z. Default '1' solo si no hay subtype. */
+    SET @tipo_proceso = NULLIF(LTRIM(RTRIM(ISNULL(@tipo_proceso, ''))), '');
+    IF @tipo_proceso IS NULL SET @tipo_proceso = '1';
+    IF @tipo_proceso NOT IN ('G', 'V', 'M', 'P', 'T', '4', '0', 'X', 'Z', '1')
+        SET @tipo_proceso = '1';
 
     IF @par_referencia <> ''
         SET @ref_planilla = LEFT(@par_referencia, 40);
@@ -328,27 +338,64 @@ BEGIN
     ), 0)
     FROM #Detalle;
 
+    /* Cabecera BCP haberes fija 113: 1+6+8+1+1+4+20+14+1+2+40+15.
+       Armar por piezas VARCHAR evita que CHAR(1)/padding o un '1' default
+       se cuele entre cantidad y fecha (caso INFI len=114). */
+    SET @cant_txt = RIGHT(REPLICATE('0', 6) + CAST(@total_reg AS VARCHAR(10)), 6);
+    SET @fecha_txt = CONVERT(VARCHAR(8), @par_paydate, 112);
+    SET @monto_ent = RIGHT(
+        REPLICATE('0', 14) + CAST(CAST(ROUND(ISNULL(@monto_total, 0), 2, 0) AS BIGINT) AS VARCHAR(20)),
+        14
+    );
+    SET @monto_dec = RIGHT(
+        '00' + CAST(
+            ABS(
+                CAST(ROUND(ISNULL(@monto_total, 0) * 100, 0) AS BIGINT) -
+                CAST(ROUND(ISNULL(@monto_total, 0), 2, 0) AS BIGINT) * 100
+            ) AS VARCHAR(3)
+        ),
+        2
+    );
+    SET @chk_txt = RIGHT(REPLICATE('0', 15) + CAST(ISNULL(@checksum, 0) AS VARCHAR(20)), 15);
+    SET @cuenta_origen = LEFT(ISNULL(@cuenta_origen, '') + REPLICATE(' ', 20), 20);
+    SET @ref_planilla = LEFT(ISNULL(@ref_planilla, '') + REPLICATE(' ', 40), 40);
+    SET @moneda_txt = LEFT(ISNULL(@moneda_txt, '0001') + '0001', 4);
+    SET @tipo_cta_origen = LEFT(ISNULL(@tipo_cta_origen, 'C'), 1);
+    SET @tipo_proceso = LEFT(ISNULL(@tipo_proceso, '1'), 1);
+
+    IF LEN(@cant_txt) <> 6 OR LEN(@fecha_txt) <> 8
+    BEGIN
+        RAISERROR('Cabecera Telecrédito inválida: cantidad/fecha con longitud incorrecta.', 16, 1);
+        RETURN;
+    END;
+
     SET @linea_cabecera =
         '1' +
-        RIGHT(REPLICATE('0', 6) + CAST(@total_reg AS VARCHAR(10)), 6) +
-        CONVERT(VARCHAR(8), @par_paydate, 112) +
+        @cant_txt +
+        @fecha_txt +
         @tipo_proceso +
         @tipo_cta_origen +
         @moneda_txt +
-        LEFT(ISNULL(@cuenta_origen, '') + REPLICATE(' ', 20), 20) +
-        RIGHT(REPLICATE('0', 14) + CAST(CAST(ROUND(ISNULL(@monto_total, 0), 2, 0) AS BIGINT) AS VARCHAR(20)), 14) +
+        @cuenta_origen +
+        @monto_ent +
         '.' +
-        RIGHT(
-            '00' + CAST(
-                ABS(
-                    CAST(ROUND(ISNULL(@monto_total, 0) * 100, 0) AS BIGINT) -
-                    CAST(ROUND(ISNULL(@monto_total, 0), 2, 0) AS BIGINT) * 100
-                ) AS VARCHAR(3)
-            ),
-            2
-        ) +
-        LEFT(ISNULL(@ref_planilla, '') + REPLICATE(' ', 40), 40) +
-        RIGHT(REPLICATE('0', 15) + CAST(ISNULL(@checksum, 0) AS VARCHAR(20)), 15);
+        @monto_dec +
+        @ref_planilla +
+        @chk_txt;
+
+    /* Rechaza el corrimiento típico (len 114 con '1' extra entre cantidad y fecha). */
+    IF LEN(@linea_cabecera) <> 113
+       OR SUBSTRING(@linea_cabecera, 8, 2) NOT LIKE '2[0-9]'
+       OR SUBSTRING(@linea_cabecera, 16, 1) NOT IN ('G', 'V', 'M', 'P', 'T', '4', '0', 'X', 'Z')
+       OR SUBSTRING(@linea_cabecera, 17, 1) NOT IN ('C', 'M')
+    BEGIN
+        RAISERROR(
+            'Cabecera Telecrédito BCP inválida (len/fecha/subtipo/tipo cta). No se genera el TXT.',
+            16,
+            1
+        );
+        RETURN;
+    END;
 
     SELECT orden, linea_txt
     FROM (

@@ -11804,6 +11804,14 @@ def cargos_page():
     return render_template('maestro_cargos.html')
 
 
+@app.route('/motivos-cese')
+@login_required
+def motivos_cese_page():
+    if not _es_cliente_lumat():
+        abort(404)
+    return render_template('maestro_motivos_cese.html')
+
+
 @app.route('/parametros')
 @login_required
 def parametros_page():
@@ -19316,6 +19324,213 @@ def api_cargos_eliminar():
         })
     except Exception as e:
         logging.exception("api_cargos_eliminar")
+        err = str(e)
+        if 'RAISERROR' in err or '50000' in err:
+            parts = err.split(']')
+            if len(parts) > 1:
+                err = parts[-1].strip(" ()'\"")
+        return jsonify({"error": err}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _ceasereason_lista_dict(r):
+    return {
+        'ceasereason': _jsonable_value(r.get('ceasereason')),
+        'description': _jsonable_value(r.get('description')),
+        'pdt': _jsonable_value(r.get('pdt')),
+        'xlastuser': _jsonable_value(r.get('xlastuser')),
+        'xlastdate': _jsonable_datetime(r.get('xlastdate')),
+    }
+
+
+def _ceasereason_detalle_dict(r):
+    if not r:
+        return None
+    return {
+        'ceasereason': _jsonable_value(r.get('ceasereason')),
+        'company': _jsonable_value(r.get('company')),
+        'description': _jsonable_value(r.get('description')),
+        'pdt': _jsonable_value(r.get('pdt')),
+        'xlastuser': _jsonable_value(r.get('xlastuser')),
+        'xlastdate': _jsonable_datetime(r.get('xlastdate')),
+    }
+
+
+@app.route('/api/motivos-cese/listado', methods=['POST'])
+@login_required
+def api_motivos_cese_listado():
+    """sp_pr_listarceasereason_web: listado maestro Motivos de Cese (hm_lumat)."""
+    denied = _require_hm_lumat_json('Motivos de Cese')
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    cia = str(body.get('cia') or body.get('company') or '').strip()
+    busqueda = str(body.get('busqueda') or body.get('q') or '').strip()
+
+    if not cia:
+        return jsonify({"error": "Seleccione una compañía."}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "EXEC sp_pr_listarceasereason_web @company=?, @busqueda=?",
+            (cia, busqueda or None),
+        )
+        rows = _dicts_first_nonempty_resultset(cursor)
+        resultado = [_ceasereason_lista_dict(r) for r in rows]
+        return jsonify({"rows": resultado, "total": len(resultado)})
+    except Exception as e:
+        logging.exception("api_motivos_cese_listado")
+        return jsonify({"error": str(e)}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+@app.route('/api/motivos-cese/obtener', methods=['POST'])
+@login_required
+def api_motivos_cese_obtener():
+    """sp_pr_obtenerceasereason_web: detalle para edición."""
+    denied = _require_hm_lumat_json('Motivos de Cese')
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    cia = str(body.get('cia') or body.get('company') or '').strip()
+    ceasereason = str(body.get('ceasereason') or '').strip()
+
+    if not cia:
+        return jsonify({"error": "Seleccione una compañía."}), 400
+    if not ceasereason:
+        return jsonify({"error": "Seleccione un motivo de cese."}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "EXEC sp_pr_obtenerceasereason_web @company=?, @ceasereason=?",
+            (cia, ceasereason),
+        )
+        rows = _dicts_first_nonempty_resultset(cursor)
+        detalle = _ceasereason_detalle_dict(rows[0] if rows else None)
+        if not detalle:
+            return jsonify({"error": "Motivo de cese no encontrado."}), 404
+        return jsonify(detalle)
+    except Exception as e:
+        logging.exception("api_motivos_cese_obtener")
+        return jsonify({"error": str(e)}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+@app.route('/api/motivos-cese/guardar', methods=['POST'])
+@login_required
+def api_motivos_cese_guardar():
+    """sp_pr_guardarceasereason_web: alta / edición de motivo de cese."""
+    denied = _require_hm_lumat_json('Motivos de Cese')
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    cia = str(body.get('cia') or body.get('company') or '').strip()
+    ceasereason = str(body.get('ceasereason') or '').strip()
+    modo = str(body.get('modo') or ('U' if ceasereason else 'I')).strip().upper()
+    description = str(body.get('description') or body.get('nombre') or '').strip()
+    pdt = str(body.get('pdt') or '').strip()
+    xlastuser = _xlastuser_id()
+
+    if not cia:
+        return jsonify({"error": "Seleccione una compañía."}), 400
+    if not description:
+        return jsonify({"error": "Indique la descripción del motivo de cese."}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "EXEC sp_pr_guardarceasereason_web "
+            "@modo=?, @company=?, @ceasereason=?, @description=?, @pdt=?, @xlastuser=?",
+            (
+                modo,
+                cia,
+                ceasereason or None,
+                description,
+                pdt or None,
+                xlastuser,
+            ),
+        )
+        rows = _dicts_first_nonempty_resultset(cursor)
+        _drain_pyodbc_cursor(cursor)
+        conn.commit()
+        row = rows[0] if rows else {}
+        return jsonify({
+            "ok": True,
+            "ceasereason": _jsonable_value(row.get('ceasereason')),
+            "mensaje": _jsonable_value(row.get('mensaje')) or 'Registro guardado correctamente.',
+        })
+    except Exception as e:
+        logging.exception("api_motivos_cese_guardar")
+        err = str(e)
+        if 'RAISERROR' in err or '50000' in err:
+            parts = err.split(']')
+            if len(parts) > 1:
+                err = parts[-1].strip(" ()'\"")
+        return jsonify({"error": err}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+@app.route('/api/motivos-cese/eliminar', methods=['POST'])
+@login_required
+def api_motivos_cese_eliminar():
+    """sp_pr_eliminarceasereason_web: elimina motivo de cese."""
+    denied = _require_hm_lumat_json('Motivos de Cese')
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    cia = str(body.get('cia') or body.get('company') or '').strip()
+    ceasereason = str(body.get('ceasereason') or '').strip()
+
+    if not cia or not ceasereason:
+        return jsonify({"error": "Seleccione el motivo de cese a eliminar."}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "EXEC sp_pr_eliminarceasereason_web @company=?, @ceasereason=?",
+            (cia, ceasereason),
+        )
+        rows = _dicts_first_nonempty_resultset(cursor)
+        _drain_pyodbc_cursor(cursor)
+        conn.commit()
+        row = rows[0] if rows else {}
+        return jsonify({
+            "ok": True,
+            "ceasereason": _jsonable_value(row.get('ceasereason')),
+            "mensaje": _jsonable_value(row.get('mensaje')) or 'Motivo de cese eliminado correctamente.',
+        })
+    except Exception as e:
+        logging.exception("api_motivos_cese_eliminar")
         err = str(e)
         if 'RAISERROR' in err or '50000' in err:
             parts = err.split(']')

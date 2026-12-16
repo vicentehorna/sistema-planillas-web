@@ -295,6 +295,7 @@ def inject_now():
         'sql_database': sql_db,
         'es_multi_cia_apertura': sql_db_l in _APERTURAR_MASIVO_DBS,
         'es_garc': sql_db_l == 'hm_garc',
+        'es_lumat': sql_db_l == 'hm_lumat',
         'es_globaltec': sql_db_l == 'hm_globaltec',
         'es_detalle_grati': sql_db_l in (
             'hm_globaltec', 'hm_aricruz', 'hm_ultra', 'hm_elclan',

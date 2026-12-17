@@ -1406,6 +1406,15 @@ def _es_cliente_divisa():
         return False
 
 
+def _es_cliente_quimica():
+    """True cuando la BD activa es hm_quimica."""
+    try:
+        from database import get_active_database
+        return str(get_active_database() or '').strip().lower() == 'hm_quimica'
+    except Exception:
+        return False
+
+
 def _es_cliente_alamo():
     """True cuando la BD activa es hm_alamo (ingresos configurables en liquidación)."""
     try:
@@ -1583,7 +1592,7 @@ def _require_enviar_email_habilitado(cia):
 def _usa_ingresos_config_formato_liquidacion():
     """Ingresos del formato vía flag Formato Liquidacion.
 
-    Clientes: alamo / maritima / lumat / divisa / zilicom.
+    Clientes: alamo / maritima / lumat / divisa / zilicom / quimica.
     """
     return (
         _es_cliente_alamo()
@@ -1591,6 +1600,7 @@ def _usa_ingresos_config_formato_liquidacion():
         or _es_cliente_lumat()
         or _es_cliente_divisa()
         or _es_cliente_zilicom()
+        or _es_cliente_quimica()
     )
 
 
@@ -8265,7 +8275,8 @@ def _fetch_conceptos_formato_liquidacion(cursor, cia, tipo_concepto):
             C.ConceptOrder AS concept_order
         FROM PR_Concept C (NOLOCK)
             INNER JOIN PR_ConceptType T (NOLOCK)
-                ON C.ConceptType = T.ConceptType
+                ON C.Company = T.Company
+               AND C.ConceptType = T.ConceptType
         WHERE C.Company = ?
           AND UPPER(LTRIM(RTRIM(ISNULL(C.flagformatoliquidacion, 'N')))) = 'Y'
           AND UPPER(LTRIM(RTRIM(ISNULL(T.ShortName, '')))) = ?

@@ -6538,6 +6538,32 @@ def _boleta_cristal_round2(value):
         return 0.0
 
 
+def _boleta_importe_2dec(value):
+    """Misma regla visual que el filtro Jinja `importe` ({:,.2f} sobre float)."""
+    try:
+        return float('{:.2f}'.format(float(value or 0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _boleta_reconciliar_neto_pagar(cabecera):
+    """
+    Alinea neto_pagar con los totales ya redondeados a 2 decimales de la boleta.
+    Evita residuos tipo 0.005 → 0.01 cuando ingresos y egresos se muestran iguales.
+    """
+    if not cabecera:
+        return cabecera
+    try:
+        total_i = _boleta_importe_2dec(cabecera.get('total_ingresos'))
+        total_e = _boleta_importe_2dec(cabecera.get('total_egresos'))
+        cabecera['total_ingresos'] = total_i
+        cabecera['total_egresos'] = total_e
+        cabecera['neto_pagar'] = _boleta_importe_2dec(total_i - total_e)
+    except Exception:
+        pass
+    return cabecera
+
+
 def _boleta_cristal_dual_moneda_payload(
     cursor, cia, processtype, payroll_type, period, person, cabecera
 ):
@@ -7264,6 +7290,18 @@ def generar_pdf_en_memoria(params):
                 conn.close()
             except Exception:
                 pass
+
+    if cabecera and not boleta_cristal_dual:
+        cabecera = _boleta_reconciliar_neto_pagar(cabecera)
+    if cristal_dual:
+        if cristal_dual.get('cabecera_pen'):
+            cristal_dual['cabecera_pen'] = _boleta_reconciliar_neto_pagar(
+                cristal_dual['cabecera_pen']
+            )
+        if cristal_dual.get('cabecera_usd'):
+            cristal_dual['cabecera_usd'] = _boleta_reconciliar_neto_pagar(
+                cristal_dual['cabecera_usd']
+            )
 
     logo_src, firma_full = _boleta_logo_firma_src(cia)
     sin_firma = _truthy_param(

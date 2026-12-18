@@ -8790,7 +8790,13 @@ def _contexto_formato_liquidacion(params, include_images=True):
     logo_src = ''
     firma_src = ''
     if include_images:
-        logo_src, firma_src = _boleta_logo_firma_src(cia)
+        logo_src, firma_full = _boleta_logo_firma_src(cia)
+        sin_firma = _truthy_param(
+            params.get('sin_firma')
+            if params.get('sin_firma') is not None
+            else params.get('sinfirma')
+        )
+        firma_src = '' if sin_firma else firma_full
         if _es_cliente_ngservicios():
             firma_src = ''
 
@@ -30499,6 +30505,10 @@ def procesar_formatos_liquidacion_masivo():
     if not ids:
         return jsonify({'error': 'No hay IDs válidos para procesar.'}), 400
 
+    sin_firma = _truthy_param(
+        body.get('sin_firma') if body.get('sin_firma') is not None else body.get('sinfirma')
+    )
+
     if modo == 'zip':
         company_name = str(body.get('company_name') or cia).strip()
         safe_company = re.sub(r'[^A-Za-z0-9_\\-]+', '_', company_name).strip('_') or 'compania'
@@ -30514,6 +30524,7 @@ def procesar_formatos_liquidacion_masivo():
                         'cia': cia,
                         'payroll_type': payroll_type,
                         'period': period,
+                        'sin_firma': '1' if sin_firma else '0',
                     }
                 )
                 zf.writestr(_formato_liquidacion_pdf_filename(pid, period), pdf_data.getvalue())
@@ -30544,6 +30555,11 @@ def descargar_zip_formatos_liquidacion():
     company_name = (request.args.get('company_name') or '').strip()
     trabajadores_raw = (request.args.get('trabajadores') or '').strip()
     seleccionados = [x.strip() for x in trabajadores_raw.split(',') if x.strip()]
+    sin_firma = _truthy_param(
+        request.args.get('sin_firma')
+        if request.args.get('sin_firma') is not None
+        else request.args.get('sinfirma')
+    )
 
     if not (cia and payroll_type and period):
         flash('Faltan filtros para generar el ZIP de formatos.', 'warning')
@@ -30579,6 +30595,7 @@ def descargar_zip_formatos_liquidacion():
                         'payroll_type': payroll_type,
                         'period': period,
                         'person': person_id,
+                        'sin_firma': '1' if sin_firma else '0',
                     }
                 )
                 zip_file.writestr(_formato_liquidacion_pdf_filename(person_id, period), pdf_io.getvalue())
@@ -30608,6 +30625,9 @@ def enviar_formatos_liquidacion_masivo():
     payroll_type = str(data.get('payroll_type') or '').strip()
     period = _normalize_pr_period(data.get('period'))
     seleccionados = data.get('empleados', data.get('trabajadores', []))
+    sin_firma = _truthy_param(
+        data.get('sin_firma') if data.get('sin_firma') is not None else data.get('sinfirma')
+    )
 
     if not isinstance(seleccionados, list) or not seleccionados:
         return jsonify({'error': 'Debe enviar una lista de empleados.'}), 400
@@ -30655,6 +30675,7 @@ def enviar_formatos_liquidacion_masivo():
                         'payroll_type': payroll_type,
                         'period': period,
                         'person': emp_code,
+                        'sin_firma': '1' if sin_firma else '0',
                     }
                 )
                 exito, msg = enviar_correo_formato_liquidacion(

@@ -39,6 +39,18 @@
         background: #f1f3f5;
         font-weight: 700;
     }
+    .table-plame-trab tr.fila-grupo td {
+        background: #e7f1ff;
+        font-weight: 700;
+        text-transform: uppercase;
+        font-size: 10.5px;
+        letter-spacing: .03em;
+    }
+    .table-plame-trab tr.fila-subtotal td {
+        background: #f1f3f5;
+        font-weight: 700;
+        border-top: 2px solid #adb5bd;
+    }
     .titulo-reporte {
         font-size: 1.05rem;
         text-align: center;
@@ -158,6 +170,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     const lblTitulo = document.getElementById('lblTitulo');
     const lblSub = document.getElementById('lblSubtitulo');
     const lblTotal = document.getElementById('lblTotal');
+    const tfootTotal = document.querySelector('#cardResultado tfoot tr.fila-total');
     const msg = document.getElementById('msgEstado');
     const btnExcel = document.getElementById('btnExportExcel');
 
@@ -224,6 +237,22 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
     }
 
+    function agruparPorTipo(rows) {
+        const grupos = [];
+        const idx = {};
+        rows.forEach((r) => {
+            const t = r.tipo_concepto || '';
+            if (!(t in idx)) {
+                idx[t] = grupos.length;
+                grupos.push({ tipo: t, rows: [], total: 0 });
+            }
+            const g = grupos[idx[t]];
+            g.rows.push(r);
+            g.total += Number(r.importe) || 0;
+        });
+        return grupos;
+    }
+
     function render(rows, meta) {
         const conTipo = !!(meta && meta.mostrar_tipo_concepto);
         const thTipo = document.getElementById('thTipoConcepto');
@@ -249,9 +278,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
 
         let total = 0;
-        tbody.innerHTML = rows.map((r) => {
-            const imp = Number(r.importe) || 0;
-            total += imp;
+        const filaConcepto = (r, imp) => {
             const concepto = r.formulacode || r.conceptname || '';
             return `<tr>
                 <td>${esc(r.processname)}</td>
@@ -260,7 +287,29 @@ document.addEventListener('DOMContentLoaded', async function () {
                 <td class="col-pdt">${esc(r.pdt || '')}</td>
                 <td class="col-monto">${fmtNum(imp)}</td>
             </tr>`;
-        }).join('');
+        };
+        if (conTipo) {
+            // Agrupado por tipo de concepto con subtotal por grupo.
+            const grupos = agruparPorTipo(rows);
+            let html = '';
+            grupos.forEach((g) => {
+                html += `<tr class="fila-grupo"><td colspan="${nCols}">${esc(g.tipo || '(Sin tipo)')}</td></tr>`;
+                g.rows.forEach((r) => { html += filaConcepto(r, Number(r.importe) || 0); });
+                html += `<tr class="fila-subtotal">
+                    <td colspan="${nCols - 1}" class="text-end">Total ${esc(g.tipo || '(Sin tipo)')}</td>
+                    <td class="col-monto">${fmtNum(g.total)}</td>
+                </tr>`;
+                total += g.total;
+            });
+            tbody.innerHTML = html;
+        } else {
+            tbody.innerHTML = rows.map((r) => {
+                const imp = Number(r.importe) || 0;
+                total += imp;
+                return filaConcepto(r, imp);
+            }).join('');
+        }
+        if (tfootTotal) tfootTotal.classList.toggle('d-none', conTipo);
         lblTotal.textContent = fmtNum(total);
         lblCount.textContent = String(rows.length);
         btnExcel.disabled = false;
@@ -316,15 +365,27 @@ document.addEventListener('DOMContentLoaded', async function () {
             : ['Proceso', 'Concepto', 'PDT', 'Importe']);
         ws.getRow(4).font = { bold: true };
         let total = 0;
-        ultimo.rows.forEach((r) => {
-            const imp = Number(r.importe) || 0;
-            total += imp;
-            ws.addRow(conTipo
-                ? [r.processname, r.formulacode || r.conceptname, r.tipo_concepto || '', r.pdt || '', imp]
-                : [r.processname, r.formulacode || r.conceptname, r.pdt || '', imp]);
-        });
-        const totRow = ws.addRow(conTipo ? ['', '', '', 'Total', total] : ['', '', 'Total', total]);
-        totRow.font = { bold: true };
+        if (conTipo) {
+            agruparPorTipo(ultimo.rows).forEach((g) => {
+                const gr = ws.addRow([g.tipo || '(Sin tipo)']);
+                gr.font = { bold: true };
+                g.rows.forEach((r) => {
+                    ws.addRow([r.processname, r.formulacode || r.conceptname,
+                        r.tipo_concepto || '', r.pdt || '', Number(r.importe) || 0]);
+                });
+                const sr = ws.addRow(['', '', '', `Total ${g.tipo || '(Sin tipo)'}`, g.total]);
+                sr.font = { bold: true };
+                ws.addRow([]);
+            });
+        } else {
+            ultimo.rows.forEach((r) => {
+                const imp = Number(r.importe) || 0;
+                total += imp;
+                ws.addRow([r.processname, r.formulacode || r.conceptname, r.pdt || '', imp]);
+            });
+            const totRow = ws.addRow(['', '', 'Total', total]);
+            totRow.font = { bold: true };
+        }
         const colImporte = conTipo ? 5 : 4;
         ws.getColumn(colImporte).numFmt = '#,##0.00';
         ws.getColumn(1).width = 22;

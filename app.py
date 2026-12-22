@@ -25494,11 +25494,13 @@ def api_plame_por_trabajador():
                     'I': 'Ingreso', 'D': 'Descuento', 'A': 'Aporte',
                     'T': 'Total', 'G': 'Total General', 'X': 'Auxiliar',
                 }
+                orden_tipo = {'I': 1, 'D': 2, 'A': 3, 'T': 4, 'G': 5, 'X': 6}
                 for trow in cursor.fetchall():
                     short = str(trow[2] or '').strip()
                     desc = str(trow[1] or '').strip()
                     tipos_concepto[str(trow[0] or '').strip()] = (
-                        nombres_corto.get(short) or desc or short
+                        nombres_corto.get(short) or desc or short,
+                        orden_tipo.get(short, 99),
                     )
             except Exception:
                 logging.exception('api_plame_por_trabajador tipos concepto')
@@ -25528,8 +25530,22 @@ def api_plame_por_trabajador():
                 'concept': concept_id,
             }
             if es_lumat:
-                item['tipo_concepto'] = tipos_concepto.get(concept_id, '')
+                tnom, tord = tipos_concepto.get(concept_id, ('', 99))
+                item['tipo_concepto'] = tnom
+                item['_tipo_orden'] = tord
             resultado.append(item)
+
+        if es_lumat:
+            # Agrupado por tipo de concepto (Ingreso, Descuento, Aporte, ...).
+            resultado.sort(key=lambda x: (
+                x.get('_tipo_orden', 99),
+                x.get('tipo_concepto') or '',
+                x.get('processname') or '',
+                x.get('formulacode') or x.get('conceptname') or '',
+                x.get('prperiod') or '',
+            ))
+            for x in resultado:
+                x.pop('_tipo_orden', None)
 
         person_name = ''
         try:

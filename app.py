@@ -25472,25 +25472,64 @@ def api_plame_por_trabajador():
             (cia, payrolltype, period, person, pdt or None),
         )
         rows = _dicts_first_nonempty_resultset(cursor)
+
+        # Solo hm_lumat: únicamente conceptos con PDT + columna Tipo de Concepto.
+        es_lumat = _es_cliente_lumat()
+        tipos_concepto = {}
+        if es_lumat:
+            try:
+                cursor.execute(
+                    """
+                    SELECT LTRIM(RTRIM(c.Concept)),
+                           LTRIM(RTRIM(ISNULL(ct.Description, ''))),
+                           UPPER(LTRIM(RTRIM(ISNULL(ct.ShortName, ''))))
+                    FROM PR_Concept c (NOLOCK)
+                    LEFT JOIN PR_ConceptType ct (NOLOCK)
+                        ON ct.Company = c.Company AND ct.ConceptType = c.ConceptType
+                    WHERE c.Company = ?
+                    """,
+                    (cia,),
+                )
+                nombres_corto = {
+                    'I': 'Ingreso', 'D': 'Descuento', 'A': 'Aporte',
+                    'T': 'Total', 'G': 'Total General', 'X': 'Auxiliar',
+                }
+                for trow in cursor.fetchall():
+                    short = str(trow[2] or '').strip()
+                    desc = str(trow[1] or '').strip()
+                    tipos_concepto[str(trow[0] or '').strip()] = (
+                        nombres_corto.get(short) or desc or short
+                    )
+            except Exception:
+                logging.exception('api_plame_por_trabajador tipos concepto')
+                tipos_concepto = {}
+
         resultado = []
         total = 0.0
         for r in rows:
+            pdt_val = str(r.get('pdt') or '').strip()
+            if es_lumat and not pdt_val:
+                continue
             try:
                 importe = float(r.get('importe') or 0)
             except (TypeError, ValueError):
                 importe = 0.0
             total += importe
-            resultado.append({
+            concept_id = str(r.get('concept') or '').strip()
+            item = {
                 'processname': str(r.get('processname') or '').strip(),
                 'processshort': str(r.get('processshort') or '').strip(),
                 'formulacode': str(r.get('formulacode') or '').strip(),
                 'conceptname': str(r.get('conceptname') or '').strip(),
-                'pdt': str(r.get('pdt') or '').strip(),
+                'pdt': pdt_val,
                 'importe': round(importe, 2),
                 'prperiod': str(r.get('prperiod') or '').strip(),
                 'processtype': str(r.get('processtype') or '').strip(),
-                'concept': str(r.get('concept') or '').strip(),
-            })
+                'concept': concept_id,
+            }
+            if es_lumat:
+                item['tipo_concepto'] = tipos_concepto.get(concept_id, '')
+            resultado.append(item)
 
         person_name = ''
         try:
@@ -25525,6 +25564,7 @@ def api_plame_por_trabajador():
                 'person_name': person_name,
                 'pdt': pdt,
                 'total': round(total, 2),
+                'mostrar_tipo_concepto': bool(es_lumat),
             },
         })
     except Exception as e:

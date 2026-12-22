@@ -121,6 +121,7 @@
                     <tr>
                         <th>Proceso</th>
                         <th>Concepto</th>
+                        <th class="col-tipo d-none" id="thTipoConcepto">Tipo de Concepto</th>
                         <th class="col-pdt">PDT</th>
                         <th class="col-monto">Importe</th>
                     </tr>
@@ -128,7 +129,7 @@
                 <tbody id="tbodyPlame"></tbody>
                 <tfoot>
                     <tr class="fila-total">
-                        <td colspan="3" class="text-end">Total</td>
+                        <td colspan="3" class="text-end" id="tdTotalLabel">Total</td>
                         <td class="col-monto" id="lblTotal">0.00</td>
                     </tr>
                 </tfoot>
@@ -224,6 +225,12 @@ document.addEventListener('DOMContentLoaded', async function () {
     }
 
     function render(rows, meta) {
+        const conTipo = !!(meta && meta.mostrar_tipo_concepto);
+        const thTipo = document.getElementById('thTipoConcepto');
+        const tdTotalLabel = document.getElementById('tdTotalLabel');
+        if (thTipo) thTipo.classList.toggle('d-none', !conTipo);
+        if (tdTotalLabel) tdTotalLabel.colSpan = conTipo ? 4 : 3;
+        const nCols = conTipo ? 5 : 4;
         const person = meta && meta.person_name
             ? `${meta.person || ''} — ${meta.person_name}`
             : (meta && meta.person) || '';
@@ -233,7 +240,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         lblSub.textContent = [periodo, person, pdt].filter(Boolean).join(' · ');
 
         if (!rows || !rows.length) {
-            tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-4">Sin datos</td></tr>';
+            tbody.innerHTML = `<tr><td colspan="${nCols}" class="text-center text-muted py-4">Sin datos</td></tr>`;
             lblTotal.textContent = '0.00';
             lblCount.textContent = '0';
             btnExcel.disabled = true;
@@ -249,6 +256,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             return `<tr>
                 <td>${esc(r.processname)}</td>
                 <td title="${esc(r.conceptname || '')}">${esc(concepto)}</td>
+                ${conTipo ? `<td>${esc(r.tipo_concepto || '')}</td>` : ''}
                 <td class="col-pdt">${esc(r.pdt || '')}</td>
                 <td class="col-monto">${fmtNum(imp)}</td>
             </tr>`;
@@ -302,21 +310,33 @@ document.addEventListener('DOMContentLoaded', async function () {
         ws.addRow([lblTitulo.textContent]);
         ws.addRow([lblSub.textContent]);
         ws.addRow([]);
-        ws.addRow(['Proceso', 'Concepto', 'PDT', 'Importe']);
+        const conTipo = !!meta.mostrar_tipo_concepto;
+        ws.addRow(conTipo
+            ? ['Proceso', 'Concepto', 'Tipo de Concepto', 'PDT', 'Importe']
+            : ['Proceso', 'Concepto', 'PDT', 'Importe']);
         ws.getRow(4).font = { bold: true };
         let total = 0;
         ultimo.rows.forEach((r) => {
             const imp = Number(r.importe) || 0;
             total += imp;
-            ws.addRow([r.processname, r.formulacode || r.conceptname, r.pdt || '', imp]);
+            ws.addRow(conTipo
+                ? [r.processname, r.formulacode || r.conceptname, r.tipo_concepto || '', r.pdt || '', imp]
+                : [r.processname, r.formulacode || r.conceptname, r.pdt || '', imp]);
         });
-        const totRow = ws.addRow(['', '', 'Total', total]);
+        const totRow = ws.addRow(conTipo ? ['', '', '', 'Total', total] : ['', '', 'Total', total]);
         totRow.font = { bold: true };
-        ws.getColumn(4).numFmt = '#,##0.00';
+        const colImporte = conTipo ? 5 : 4;
+        ws.getColumn(colImporte).numFmt = '#,##0.00';
         ws.getColumn(1).width = 22;
         ws.getColumn(2).width = 28;
-        ws.getColumn(3).width = 8;
-        ws.getColumn(4).width = 12;
+        if (conTipo) {
+            ws.getColumn(3).width = 18;
+            ws.getColumn(4).width = 8;
+            ws.getColumn(5).width = 12;
+        } else {
+            ws.getColumn(3).width = 8;
+            ws.getColumn(4).width = 12;
+        }
         const buf = await wb.xlsx.writeBuffer();
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([buf], {

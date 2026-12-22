@@ -440,6 +440,12 @@
                 <button type="button" id="btnActualizarPeriodosEmpresa" class="btn btn-outline-primary btn-sm px-3">
                     <i class="bi bi-arrow-repeat"></i> Actualizar Periodos
                 </button>
+                {% if mostrar_actualizar_planilla %}
+                <button type="button" id="btnActualizarDiasPlanilla" class="btn btn-outline-success btn-sm px-3"
+                        title="Completa en planilla los días de vacaciones registrados que faltan (DIAS_VACAC_NORMAL / VENTA)">
+                    <i class="bi bi-journal-check"></i> Actualizar en Planilla
+                </button>
+                {% endif %}
             </div>
         </form>
     </div>
@@ -1394,6 +1400,86 @@ document.addEventListener('DOMContentLoaded', async function () {
                 btn.disabled = false;
             }
         }
+    }
+
+    async function actualizarDiasPlanillaEmpresa() {
+        const cia = cboCia.value.trim();
+        if (!cia) {
+            mostrarError('Seleccione una compañía.');
+            return;
+        }
+        const ciaTexto = (cboCia.options[cboCia.selectedIndex]?.text || cia).trim();
+        const payroll = String(cboPlanilla.value || '0').trim() || '0';
+        const cesados = (cboCesados && cboCesados.value) ? cboCesados.value : 'T';
+        const btn = document.getElementById('btnActualizarDiasPlanilla');
+        const textoOriginal = btn ? btn.innerHTML : '';
+
+        async function llamar(modo) {
+            const res = await fetch('/api/vacaciones/actualizar-dias-planilla-empresa', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cia, payrolltype: payroll, cesados, modo }),
+            });
+            return leerJson(res);
+        }
+        function setBtn(texto) {
+            if (!btn) return;
+            btn.disabled = !!texto;
+            btn.innerHTML = texto
+                ? '<span class="spinner-border spinner-border-sm"></span> ' + texto
+                : textoOriginal;
+        }
+        const avisar = (m) => (window.HmUi && typeof HmUi.exito === 'function') ? HmUi.exito(m) : alert(m);
+
+        try {
+            setBtn('Verificando...');
+            const sim = await llamar('simular');
+            setBtn('');
+            if (!sim.con_diferencia) {
+                avisar(`Sin diferencias: los ${sim.revisados} trabajadores de ${ciaTexto} ya tienen sus días de vacaciones completos en planilla.`);
+                return;
+            }
+            const lista = (sim.detalle || []).slice(0, 12).map((t) => {
+                const dias = (t.periodos || []).reduce((a, p) => a + (p.dias_detalle - (p.dias_planilla || 0)), 0);
+                return `• ${t.documento || t.person} ${t.nombre} — ${t.periodos.length} periodo(s), ${dias} día(s)`;
+            }).join('\n');
+            const resto = sim.detalle.length > 12 ? `\n… y ${sim.detalle.length - 12} más` : '';
+            const mensaje =
+                `${ciaTexto}\n\n` +
+                `Trabajadores revisados: ${sim.revisados}\n` +
+                `Con diferencia: ${sim.con_diferencia}\n` +
+                `Periodos a agregar: ${sim.periodos_insertar} · a corregir: ${sim.periodos_actualizar}\n` +
+                `Días a completar en planilla: ${sim.dias}\n\n` +
+                lista + resto + '\n\n¿Actualizar en planilla?';
+
+            let ok = false;
+            if (window.HmUi && typeof HmUi.confirmar === 'function') {
+                ok = await HmUi.confirmar({
+                    titulo: 'Actualizar días de vacaciones en planilla',
+                    mensaje,
+                    textoOk: 'Actualizar',
+                    textoCancelar: 'Cancelar',
+                });
+            } else {
+                ok = window.confirm(mensaje);
+            }
+            if (!ok) return;
+
+            setBtn('Actualizando...');
+            const r = await llamar('aplicar');
+            const errTxt = (r.errores && r.errores.length) ? ` (errores: ${r.errores.length})` : '';
+            avisar(`Planilla actualizada: ${r.con_diferencia} trabajador(es), ${r.periodos_insertar} periodo(s) agregado(s), ${r.periodos_actualizar} corregido(s), ${r.dias} día(s).${errTxt}`);
+        } catch (err) {
+            console.error(err);
+            mostrarError(err.message);
+        } finally {
+            setBtn('');
+        }
+    }
+
+    const btnActualizarDiasPlanilla = document.getElementById('btnActualizarDiasPlanilla');
+    if (btnActualizarDiasPlanilla) {
+        btnActualizarDiasPlanilla.addEventListener('click', actualizarDiasPlanillaEmpresa);
     }
 
     await poblarSelect('/api/selectores/companias?filtro_usuario=1', cboCia);

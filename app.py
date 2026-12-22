@@ -11300,7 +11300,10 @@ def asignacion_conceptos_page():
 @app.route('/registro-vacaciones')
 @login_required
 def registro_vacaciones_page():
-    return render_template('registro_vacaciones.html')
+    return render_template(
+        'registro_vacaciones.html',
+        mostrar_actualizar_planilla=_es_cliente_zilicom(),
+    )
 
 
 @app.route('/control-prestamos')
@@ -40518,6 +40521,168 @@ def api_vacaciones_actualizar_periodos_empresa():
         })
     except Exception as e:
         logging.exception("api_vacaciones_actualizar_periodos_empresa")
+        err = str(e)
+        if 'RAISERROR' in err or '50000' in err:
+            parts = err.split(']')
+            if len(parts) > 1:
+                err = parts[-1].strip(" ()'\"")
+        return jsonify({"error": err}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+@app.route('/api/vacaciones/actualizar-dias-planilla-empresa', methods=['POST'])
+@login_required
+def api_vacaciones_actualizar_dias_planilla_empresa():
+    """
+    hm_zilicom: completa en planilla (DIAS_VACAC_NORMAL / DIAS_VACAC_VENTA, proceso FIN_DE_MES)
+    los días registrados en PR_VacationDetail que faltan o difieren.
+
+    Recorre los trabajadores de la compañía filtrada (planilla / cesados), detecta quiénes
+    tienen diferencia y solo a esos les ejecuta sp_pr_dias_vacaciones_normales.
+
+    body: cia, payrolltype ('0' = todos), cesados (T/Y/N), modo ('simular' | 'aplicar')
+    """
+    if not _es_cliente_zilicom():
+        return jsonify({"error": "Opción no habilitada para esta base de datos."}), 403
+
+    body = request.get_json(silent=True) or {}
+    cia = str(body.get('cia') or body.get('company') or '').strip()
+    payrolltype = str(body.get('payrolltype') or body.get('payroll_type') or '0').strip() or '0'
+    cesados = _normalize_cesados_telecredito(body.get('cesados'), default='T')
+    modo = str(body.get('modo') or 'simular').strip().lower()
+    aplicar = modo == 'aplicar'
+    xlastuser = _xlastuser_id()
+
+    if not cia:
+        return jsonify({"error": "Seleccione una compañía."}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        _set_cursor_timeout_report(cursor)
+
+        cursor.execute("SELECT OBJECT_ID('dbo.sp_pr_dias_vacaciones_normales','P')")
+        if not cursor.fetchone()[0]:
+            return jsonify({"error": "No existe sp_pr_dias_vacaciones_normales en esta base de datos."}), 400
+
+        # 1) Trabajadores de la compañía según los filtros de la pantalla.
+        cursor.execute(
+            "EXEC sp_pr_vacaciones_listar_trabajadores_web "
+            "@company=?, @payrolltype=?, @busqueda=?, @cesados=?",
+            (cia, payrolltype, '', cesados),
+        )
+        lista = _dicts_first_nonempty_resultset(cursor)
+        _drain_pyodbc_cursor(cursor)
+        info = {}
+        for r in lista:
+            p = str(r.get('person') or '').strip()
+            if p:
+                info[p] = {
+                    'nombre': str(_jsonable_value(r.get('nombre')) or '').strip(),
+                    'documento': str(_jsonable_value(r.get('documento')) or '').strip(),
+                }
+
+        # 2) Trabajadores con vacaciones registradas que difieren de la planilla (consulta masiva).
+        cursor.execute(
+            """
+            SELECT DISTINCT d.Person
+            FROM (
+                SELECT Person,
+                       PRPeriod,
+                       CASE VacationType WHEN 'D' THEN 'DIAS_VACAC_NORMAL' ELSE 'DIAS_VACAC_VENTA' END AS formulacode,
+                       SUM(Days) AS dias
+                FROM PR_VacationDetail (NOLOCK)
+                WHERE Company = ? AND VacationType IN ('D', 'V')
+                  AND LTRIM(RTRIM(ISNULL(PRPeriod, ''))) <> ''
+                GROUP BY Person, PRPeriod,
+                         CASE VacationType WHEN 'D' THEN 'DIAS_VACAC_NORMAL' ELSE 'DIAS_VACAC_VENTA' END
+            ) d
+            INNER JOIN PR_Employee e (NOLOCK) ON e.Company = ? AND e.Person = d.Person
+            INNER JOIN PR_Concept c (NOLOCK) ON c.Company = ? AND c.FormulaCode = d.formulacode
+            INNER JOIN PR_ProcessType pt (NOLOCK) ON pt.Company = ? AND pt.ShortName = 'FIN_DE_MES'
+            LEFT JOIN PR_EmployeePayRollConcept ep (NOLOCK)
+                ON ep.Company = ? AND ep.Person = d.Person AND ep.Concept = c.Concept
+               AND ep.ProcessType = pt.ProcessType AND ep.PayRollType = e.PayRollType
+               AND ep.PRPeriod = d.PRPeriod
+            WHERE d.dias > 0
+              AND (ep.Concept IS NULL OR ISNULL(ep.ConceptValue, 0) <> d.dias)
+            """,
+            (cia, cia, cia, cia, cia),
+        )
+        candidatos = [str(r[0]).strip() for r in cursor.fetchall()]
+        candidatos = [p for p in candidatos if p in info]
+
+        # 3) Solo a esos se les corre el SP (simulación o aplicación).
+        detalle = []
+        insertar = actualizar = dias_total = 0
+        errores = []
+        for person in sorted(candidatos):
+            try:
+                cursor.execute(
+                    "EXEC sp_pr_dias_vacaciones_normales @cia=?, @person=?, @xlastuser=?, @simular=?",
+                    (cia, person, xlastuser, 0 if aplicar else 1),
+                )
+                rows = _dicts_first_nonempty_resultset(cursor)
+                _drain_pyodbc_cursor(cursor)
+            except Exception as ex:
+                logging.exception("api_vacaciones_actualizar_dias_planilla_empresa %s", person)
+                errores.append({'person': person, 'error': str(ex)[:200]})
+                continue
+            pend = [r for r in rows if str(r.get('accion') or '').upper() != 'OK']
+            if not pend:
+                continue
+            periodos = []
+            for r in pend:
+                accion = str(r.get('accion') or '').upper()
+                dd = int(r.get('dias_detalle') or 0)
+                dp = float(r.get('dias_planilla') or 0)
+                if accion == 'INSERTAR':
+                    insertar += 1
+                    dias_total += dd
+                else:
+                    actualizar += 1
+                    dias_total += dd - int(dp)
+                periodos.append({
+                    'prperiod': str(r.get('prperiod') or '').strip(),
+                    'concepto': str(r.get('formulacode') or '').strip(),
+                    'dias_detalle': dd,
+                    'dias_planilla': dp,
+                    'accion': accion,
+                })
+            detalle.append({
+                'person': person,
+                'documento': info[person]['documento'],
+                'nombre': info[person]['nombre'],
+                'periodos': periodos,
+            })
+
+        if aplicar:
+            conn.commit()
+
+        return jsonify({
+            'ok': True,
+            'modo': 'aplicar' if aplicar else 'simular',
+            'revisados': len(info),
+            'con_diferencia': len(detalle),
+            'periodos_insertar': insertar,
+            'periodos_actualizar': actualizar,
+            'dias': dias_total,
+            'detalle': detalle,
+            'errores': errores,
+        })
+    except Exception as e:
+        logging.exception("api_vacaciones_actualizar_dias_planilla_empresa")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         err = str(e)
         if 'RAISERROR' in err or '50000' in err:
             parts = err.split(']')

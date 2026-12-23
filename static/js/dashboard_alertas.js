@@ -21,9 +21,9 @@
 
     function textoVacaciones(n) {
         if (n <= 0) {
-            return 'No hay trabajadores próximos a cumplir 30 días acumulados.';
+            return 'No hay trabajadores próximos a completar sus días de vacaciones.';
         }
-        return `Tiene ${n} ${pluralTrabajador(n)} próximo${n === 1 ? '' : 's'} a cumplir 30 días acumulados.`;
+        return `Tiene ${n} ${pluralTrabajador(n)} próximo${n === 1 ? '' : 's'} a completar sus días de vacaciones.`;
     }
 
     function textoLiquidacion(n) {

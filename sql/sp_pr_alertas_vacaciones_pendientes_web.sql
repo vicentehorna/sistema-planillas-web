@@ -2,9 +2,15 @@
     Alertas — trabajadores con vacaciones pendientes de programar.
 
     Identifica, por cada periodo vacacional (PR_Vacation / ControlYear), trabajadores
-    activos (Status = 'N' y sin cese) que acumulan >= @dias_umbral días
-    (2.5 por mes trabajado) y no registran goce de vacaciones en
-    PR_VacationDetail (VacationType = 'D').
+    activos (Status = 'N' y sin cese) que acumulan días y no registran goce de
+    vacaciones en PR_VacationDetail (VacationType = 'D').
+
+    El tope anual no es fijo en 30: se toma del registro de vacaciones
+    (PR_Vacation.Days; si falta, PR_Employee.DiasVacaciones; si falta, 30).
+    La acumulación usa ese tope (15 días/año = 1.25 por mes; 30 = 2.5 por mes).
+    @dias_umbral está expresado para el régimen de 30 días (default 28) y se
+    escala al tope del periodo: umbral_efectivo = @dias_umbral * dias_anuales / 30.
+    Así, con 15 días y umbral 28, la alerta dispara cerca de 14 días.
 
     Fecha base de acumulación:
       ISNULL(ReEntryDate, EntryDate)
@@ -13,11 +19,11 @@
 
     Validación por periodo:
       - Cada ControlYear se evalúa de forma independiente.
-      - Si el trabajador gozó sus 30 días del 2024, el periodo 2025 se valida aparte.
+      - Si el trabajador gozó sus días del 2024, el periodo 2025 se valida aparte.
 
     Cálculo de días acumulados (misma lógica que saldo de vacaciones):
       - Si ya inició el derecho (DateBeginRights <= fecha corte): AcquiredDays.
-      - Si aún está en periodo de acumulación: f_getDias360 * 2.5 / 30
+      - Si aún está en periodo de acumulación: f_getDias360 * dias_anuales / 360
         desde MAX(inicio_provision, fecha_base).
 
     Usado por: alertas del dashboard (fase 1: listado en hm_aci2).
@@ -91,22 +97,35 @@ BEGIN
             CONVERT(DATE, v.DateBeginRights) AS inicio_derecho,
             CONVERT(DATE, v.DateEndRights) AS fin_derecho,
             CONVERT(DATE, v.DateEndNormal) AS limite_sin_indemnizacion,
-            ISNULL(v.AcquiredDays, ISNULL(v.Days, 30)) AS dias_adquiridos,
+            CAST(
+                ISNULL(
+                    NULLIF(v.Days, 0),
+                    ISNULL(NULLIF(e.DiasVacaciones, 0), 30)
+                ) AS DECIMAL(10, 2)
+            ) AS dias_anuales,
+            ISNULL(
+                v.AcquiredDays,
+                ISNULL(NULLIF(v.Days, 0), ISNULL(NULLIF(e.DiasVacaciones, 0), 30))
+            ) AS dias_adquiridos,
             CASE
                 WHEN CONVERT(DATE, v.DateBeginRights) <= @fecha_corte THEN
-                    CAST(ISNULL(v.AcquiredDays, ISNULL(v.Days, 30)) AS DECIMAL(10, 2))
+                    CAST(ISNULL(
+                        v.AcquiredDays,
+                        ISNULL(NULLIF(v.Days, 0), ISNULL(NULLIF(e.DiasVacaciones, 0), 30))
+                    ) AS DECIMAL(10, 2))
                 ELSE
                     ROUND(
-                        (
-                            dbo.f_getDias360(
-                                CASE
-                                    WHEN CONVERT(DATE, v.DateBeginProvision) > fb.fecha_base
-                                    THEN CONVERT(DATE, v.DateBeginProvision)
-                                    ELSE fb.fecha_base
-                                END,
-                                @fecha_corte
-                            ) * 2.5
-                        ) / 30.0,
+                        dbo.f_getDias360(
+                            CASE
+                                WHEN CONVERT(DATE, v.DateBeginProvision) > fb.fecha_base
+                                THEN CONVERT(DATE, v.DateBeginProvision)
+                                ELSE fb.fecha_base
+                            END,
+                            @fecha_corte
+                        ) * ISNULL(
+                            NULLIF(v.Days, 0),
+                            ISNULL(NULLIF(e.DiasVacaciones, 0), 30)
+                        ) / 360.0,
                         2
                     )
             END AS dias_acumulados,
@@ -180,6 +199,7 @@ BEGIN
         p.inicio_derecho,
         p.fin_derecho,
         p.limite_sin_indemnizacion,
+        p.dias_anuales,
         p.dias_adquiridos,
         p.dias_acumulados,
         p.dias_gozados,
@@ -197,10 +217,12 @@ BEGIN
             ELSE 'ACUMULACION_PREVIA'
         END AS estado_periodo,
         'Programar vacaciones: acumulado >= '
-            + CAST(@dias_umbral AS VARCHAR(10))
-            + ' días sin goce registrado en el periodo.' AS motivo_alerta
+            + CAST(CAST(ROUND(@dias_umbral * p.dias_anuales / 30.0, 2) AS DECIMAL(10, 2)) AS VARCHAR(10))
+            + ' días (régimen '
+            + CAST(CAST(p.dias_anuales AS INT) AS VARCHAR(10))
+            + ') sin goce registrado en el periodo.' AS motivo_alerta
     FROM periodos p
-    WHERE p.dias_acumulados >= @dias_umbral
+    WHERE p.dias_acumulados >= ROUND(@dias_umbral * p.dias_anuales / 30.0, 2)
       AND ISNULL(p.dias_gozados, 0) = 0
     ORDER BY
         p.dias_acumulados DESC,

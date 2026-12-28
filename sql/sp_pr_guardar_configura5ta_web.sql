@@ -47,6 +47,8 @@ BEGIN
             LTRIM(RTRIM(ISNULL(r.value('@concept', 'VARCHAR(20)'), ''))),
             UPPER(LTRIM(RTRIM(ISNULL(r.value('@type', 'VARCHAR(2)'), '')))),
             CASE
+                WHEN UPPER(LTRIM(RTRIM(ISNULL(r.value('@type', 'VARCHAR(2)'), '')))) = 'DS'
+                    THEN 'M'
                 WHEN UPPER(LTRIM(RTRIM(ISNULL(r.value('@applysum', 'VARCHAR(1)'), 'P')))) = 'P'
                     THEN 'P'
                 ELSE 'M'
@@ -56,7 +58,7 @@ BEGIN
         FROM @xml.nodes('/rows/r') AS T(r)
         WHERE LTRIM(RTRIM(ISNULL(r.value('@processtype', 'VARCHAR(20)'), ''))) <> ''
           AND LTRIM(RTRIM(ISNULL(r.value('@concept', 'VARCHAR(20)'), ''))) <> ''
-          AND UPPER(LTRIM(RTRIM(ISNULL(r.value('@type', 'VARCHAR(2)'), '')))) IN ('IN', 'LI', 'UT', 'RE')
+          AND UPPER(LTRIM(RTRIM(ISNULL(r.value('@type', 'VARCHAR(2)'), '')))) IN ('IN', 'LI', 'UT', 'RE', 'DS')
           AND ISNULL(r.value('@line', 'INT'), 0) > 0;
 
         COMMIT TRANSACTION;

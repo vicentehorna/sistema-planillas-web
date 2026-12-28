@@ -142,6 +142,19 @@ BEGIN
               AND LEFT(LTRIM(RTRIM(EC.PRPeriod)), 4) = @anio
               AND ISNULL(C.flagafecto5ta, 'N') = 'Y'
               AND ISNULL(PT.ShortName, '') <> 'UTILIDADES'
+        ), 0)
+        - ISNULL((
+            SELECT SUM(ISNULL(EC.ConceptValueLo, 0))
+            FROM PR_EmployeePayRollConcept EC (NOLOCK)
+                INNER JOIN PR_Configura5ta CFG (NOLOCK)
+                    ON CFG.Company = EC.Company
+                   AND CFG.ProcessType = EC.ProcessType
+                   AND CFG.Concept = EC.Concept
+                   AND CFG.Type = 'DS'
+            WHERE EC.Company = @cia
+              AND EC.Person = P.Person
+              AND EC.PayRollType = @payrolltype
+              AND LEFT(LTRIM(RTRIM(EC.PRPeriod)), 4) = @anio
         ), 0) AS importe_sueldos_asignaciones,
 
         ISNULL((
@@ -744,7 +757,7 @@ BEGIN
               AND EC.Person = P.Person
               AND EC.PayRollType = @payrolltype
               AND LEFT(LTRIM(RTRIM(EC.PRPeriod)), 4) = @anio
-              AND C.FormulaCode = 'RET_5TA_CATEGORIA'
+              AND C.FormulaCode IN ('RET_5TA_CATEGORIA', 'RET_5TA_CAT_LIQ')
         ), 0) AS importe_impuesto_total_retenido,
 
         (select ParameterNumberValue * 7 from PR_Parameter where shortname = 'UIT' + @anio and PR_Parameter.Company = E.Company) AS deducciones_5ta_cat,

@@ -32899,7 +32899,10 @@ def enviar_certificados_trabajo_masivo():
 @app.route('/impuesto_renta/configurar_conceptos_5ta')
 @login_required
 def configurar_conceptos_5ta_page():
-    return render_template('configurar_conceptos_5ta.html')
+    return render_template(
+        'configurar_conceptos_5ta.html',
+        mostrar_descuento_sueldo=_es_cliente_quimica(),
+    )
 
 
 @app.route('/impuesto_renta/certificado_quinta')
@@ -35007,7 +35010,7 @@ def _configura5ta_filas_to_xml(filas):
         tipo = str(f.get('type') or '').strip().upper()
         processtype = str(f.get('processtype') or '').strip()
         concept = str(f.get('concept') or '').strip()
-        if tipo not in ('IN', 'LI', 'UT', 'RE') or not processtype or not concept:
+        if tipo not in ('IN', 'LI', 'UT', 'RE', 'DS') or not processtype or not concept:
             continue
         try:
             line = int(f.get('line') or 0)
@@ -35016,7 +35019,9 @@ def _configura5ta_filas_to_xml(filas):
         if line <= 0:
             continue
         applysum = str(f.get('applysum') or 'P').strip().upper()
-        if applysum != 'P':
+        if tipo == 'DS':
+            applysum = 'M'
+        elif applysum != 'P':
             applysum = 'M'
         r = ET.SubElement(root, 'r')
         r.set('type', tipo)

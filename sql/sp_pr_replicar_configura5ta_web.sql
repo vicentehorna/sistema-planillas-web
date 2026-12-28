@@ -99,7 +99,11 @@ BEGIN
                     M.ProcessType,
                     M.Concept,
                     M.Type,
-                    CASE WHEN M.ApplySum = 'P' THEN 'P' ELSE 'M' END,
+                    CASE
+                        WHEN M.Type = 'DS' THEN 'M'
+                        WHEN M.ApplySum = 'P' THEN 'P'
+                        ELSE 'M'
+                    END,
                     NULLIF(@userid, ''),
                     GETDATE()
                 FROM #cfg5ta_map M;

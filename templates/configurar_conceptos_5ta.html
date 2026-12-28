@@ -100,7 +100,7 @@
     <div class="card-body py-3">
         <div class="mb-2">
             <h5 class="mb-0">Configurar Conceptos 5ta</h5>
-            <div class="small text-muted">Defina los conceptos de ingresos, liquidación, utilidades y retenciones por empresa.</div>
+            <div class="small text-muted">Defina los conceptos de ingresos, liquidación, utilidades y retenciones por empresa.{% if mostrar_descuento_sueldo %} También puede descontar conceptos del importe de sueldos y salarios.{% endif %}</div>
         </div>
         <form id="frmFiltrosC5" class="row g-2 align-items-end">
             <div class="col-12 col-md-4 col-lg-3">
@@ -130,6 +130,9 @@
         ('UT', 'Utilidades'),
         ('RE', 'Retenciones')
     ] %}
+    {% if mostrar_descuento_sueldo %}
+        {% set paneles = paneles + [('DS', 'Descontar del Sueldo')] %}
+    {% endif %}
     {% for tipo, titulo in paneles %}
     <div class="col-12 col-xl-6">
         <div class="c5-dw-panel" data-type="{{ tipo }}">
@@ -174,8 +177,9 @@
 <script>
 document.addEventListener('DOMContentLoaded', async function () {
     const DEFAULT_CIA = 'BGT';
-    const TIPOS = ['IN', 'LI', 'UT', 'RE'];
-    const TITULOS = { IN: 'Ingresos', LI: 'Liquidación', UT: 'Utilidades', RE: 'Retenciones' };
+    const MOSTRAR_DS = {{ 'true' if mostrar_descuento_sueldo else 'false' }};
+    const TIPOS = MOSTRAR_DS ? ['IN', 'LI', 'UT', 'RE', 'DS'] : ['IN', 'LI', 'UT', 'RE'];
+    const TITULOS = { IN: 'Ingresos', LI: 'Liquidación', UT: 'Utilidades', RE: 'Retenciones', DS: 'Descontar del Sueldo' };
 
     const cboCia = document.getElementById('cboCompania');
     const frm = document.getElementById('frmFiltrosC5');
@@ -184,7 +188,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     const msgC5 = document.getElementById('msgC5');
 
     /** @type {Record<string, Array<{processtype:string, concept:string, applysum:string, _nuevo?:boolean}>>} */
-    const dataByType = { IN: [], LI: [], UT: [], RE: [] };
+    const dataByType = { IN: [], LI: [], UT: [], RE: [], DS: [] };
     let procesosCache = [];
     let conceptosCache = [];
     let selected = { type: null, idx: -1 };
@@ -292,7 +296,17 @@ document.addEventListener('DOMContentLoaded', async function () {
                 sel ? 'selected' : '',
                 row._nuevo ? 'nueva' : '',
             ].filter(Boolean).join(' ');
-            const applysum = String(row.applysum || 'P').toUpperCase() === 'P' ? 'P' : 'M';
+            const applysum = tipo === 'DS'
+                ? 'M'
+                : (String(row.applysum || 'P').toUpperCase() === 'P' ? 'P' : 'M');
+            const opSelect = tipo === 'DS'
+                ? `<select class="form-select form-select-sm c5-op-select" data-field="applysum" disabled>
+                            <option value="M" selected>(-)</option>
+                        </select>`
+                : `<select class="form-select form-select-sm c5-op-select" data-field="applysum">
+                            <option value="P" ${applysum === 'P' ? 'selected' : ''}>(+)</option>
+                            <option value="M" ${applysum === 'M' ? 'selected' : ''}>(-)</option>
+                        </select>`;
             return `
                 <tr class="${cls}" data-type="${tipo}" data-idx="${idx}">
                     <td class="text-center text-muted">${idx + 1}</td>
@@ -307,10 +321,7 @@ document.addEventListener('DOMContentLoaded', async function () {
                         </select>
                     </td>
                     <td class="text-center">
-                        <select class="form-select form-select-sm c5-op-select" data-field="applysum">
-                            <option value="P" ${applysum === 'P' ? 'selected' : ''}>(+)</option>
-                            <option value="M" ${applysum === 'M' ? 'selected' : ''}>(-)</option>
-                        </select>
+                        ${opSelect}
                     </td>
                 </tr>`;
         }).join('');
@@ -379,7 +390,9 @@ document.addEventListener('DOMContentLoaded', async function () {
                 dataByType[t].push({
                     processtype: String(r.processtype || '').trim(),
                     concept: String(r.concept || '').trim(),
-                    applysum: String(r.applysum || 'P').trim().toUpperCase() === 'P' ? 'P' : 'M',
+                    applysum: t === 'DS'
+                        ? 'M'
+                        : (String(r.applysum || 'P').trim().toUpperCase() === 'P' ? 'P' : 'M'),
                 });
             });
             cargado = true;
@@ -410,7 +423,9 @@ document.addEventListener('DOMContentLoaded', async function () {
                     line: idx + 1,
                     processtype,
                     concept,
-                    applysum: String(row.applysum || 'P').toUpperCase() === 'P' ? 'P' : 'M',
+                    applysum: tipo === 'DS'
+                        ? 'M'
+                        : (String(row.applysum || 'P').toUpperCase() === 'P' ? 'P' : 'M'),
                 });
             });
         });
@@ -518,6 +533,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         const idx = parseInt(tr.getAttribute('data-idx'), 10);
         const field = sel.getAttribute('data-field');
         if (!dataByType[tipo] || !dataByType[tipo][idx]) return;
+        if (tipo === 'DS' && field === 'applysum') return;
         dataByType[tipo][idx][field] = sel.value;
         markDirty();
     });
@@ -529,7 +545,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             dataByType[tipo].push({
                 processtype: '',
                 concept: '',
-                applysum: 'P',
+                applysum: tipo === 'DS' ? 'M' : 'P',
                 _nuevo: true,
             });
             selected = { type: tipo, idx: dataByType[tipo].length - 1 };

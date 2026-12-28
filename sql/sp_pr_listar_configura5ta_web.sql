@@ -3,7 +3,8 @@
     Usado por: POST /api/configura5ta/listado
 
     PK lógica: Company + Type + line
-    Type: IN=Ingresos, LI=Liquidación, UT=Utilidades, RE=Retenciones
+    Type: IN=Ingresos, LI=Liquidación, UT=Utilidades, RE=Retenciones,
+          DS=Descontar del Sueldo
 */
 CREATE OR ALTER PROCEDURE [dbo].[sp_pr_listar_configura5ta_web]
     @cia VARCHAR(4)
@@ -40,6 +41,7 @@ BEGIN
             WHEN 'LI' THEN 2
             WHEN 'UT' THEN 3
             WHEN 'RE' THEN 4
+            WHEN 'DS' THEN 5
             ELSE 9
         END,
         C.line;

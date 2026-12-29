@@ -32899,10 +32899,7 @@ def enviar_certificados_trabajo_masivo():
 @app.route('/impuesto_renta/configurar_conceptos_5ta')
 @login_required
 def configurar_conceptos_5ta_page():
-    return render_template(
-        'configurar_conceptos_5ta.html',
-        mostrar_descuento_sueldo=_es_cliente_quimica(),
-    )
+    return render_template('configurar_conceptos_5ta.html')
 
 
 @app.route('/impuesto_renta/certificado_quinta')

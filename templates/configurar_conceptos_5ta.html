@@ -100,7 +100,7 @@
     <div class="card-body py-3">
         <div class="mb-2">
             <h5 class="mb-0">Configurar Conceptos 5ta</h5>
-            <div class="small text-muted">Defina los conceptos de ingresos, liquidación, utilidades y retenciones por empresa.{% if mostrar_descuento_sueldo %} También puede descontar conceptos del importe de sueldos y salarios.{% endif %}</div>
+            <div class="small text-muted">Defina los conceptos de ingresos, liquidación, utilidades, retenciones y descuentos del sueldo por empresa.</div>
         </div>
         <form id="frmFiltrosC5" class="row g-2 align-items-end">
             <div class="col-12 col-md-4 col-lg-3">
@@ -128,11 +128,9 @@
         ('IN', 'Ingresos'),
         ('LI', 'Liquidación'),
         ('UT', 'Utilidades'),
-        ('RE', 'Retenciones')
+        ('RE', 'Retenciones'),
+        ('DS', 'Descontar del Sueldo')
     ] %}
-    {% if mostrar_descuento_sueldo %}
-        {% set paneles = paneles + [('DS', 'Descontar del Sueldo')] %}
-    {% endif %}
     {% for tipo, titulo in paneles %}
     <div class="col-12 col-xl-6">
         <div class="c5-dw-panel" data-type="{{ tipo }}">
@@ -177,8 +175,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', async function () {
     const DEFAULT_CIA = 'BGT';
-    const MOSTRAR_DS = {{ 'true' if mostrar_descuento_sueldo else 'false' }};
-    const TIPOS = MOSTRAR_DS ? ['IN', 'LI', 'UT', 'RE', 'DS'] : ['IN', 'LI', 'UT', 'RE'];
+    const TIPOS = ['IN', 'LI', 'UT', 'RE', 'DS'];
     const TITULOS = { IN: 'Ingresos', LI: 'Liquidación', UT: 'Utilidades', RE: 'Retenciones', DS: 'Descontar del Sueldo' };
 
     const cboCia = document.getElementById('cboCompania');

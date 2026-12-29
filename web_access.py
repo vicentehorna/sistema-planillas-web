@@ -40,6 +40,7 @@ ENDPOINT_MENU_MAP = {
     'api_plantillas_importacion_listado': 'plantillas_importacion',
     'api_plantillas_importacion_obtener': 'plantillas_importacion',
     'api_plantillas_importacion_guardar': 'plantillas_importacion',
+    'api_plantillas_importacion_replicar': 'plantillas_importacion',
     'api_plantillas_importacion_eliminar': 'plantillas_importacion',
     'api_plantillas_importacion_conceptos': 'plantillas_importacion',
     'importacion_conceptos_page': 'importacion_conceptos',

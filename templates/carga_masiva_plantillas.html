@@ -201,6 +201,11 @@
                 <button type="button" class="btn btn-success btn-sm px-4" id="btnNuevaPlantilla">
                     <i class="bi bi-plus-lg"></i> Nuevo
                 </button>
+                {% if mostrar_replicar_plantilla %}
+                <button type="button" class="btn btn-outline-primary btn-sm px-3" id="btnReplicarPlantilla" disabled>
+                    <i class="bi bi-files"></i> Replicar
+                </button>
+                {% endif %}
             </div>
         </form>
     </div>
@@ -238,9 +243,16 @@
         <div id="panelEdicionPlantilla" class="card border-0 shadow-sm pi-form-card d-none">
             <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <span class="fw-semibold" id="tituloEdicionPlantilla">Nueva plantilla</span>
-                <button type="button" class="btn btn-primary btn-sm" id="btnGuardarPlantilla">
-                    <i class="bi bi-save"></i> Guardar
-                </button>
+                <div class="d-flex gap-2">
+                    {% if mostrar_replicar_plantilla %}
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="btnReplicarPlantillaPanel" disabled>
+                        <i class="bi bi-files"></i> Replicar
+                    </button>
+                    {% endif %}
+                    <button type="button" class="btn btn-primary btn-sm" id="btnGuardarPlantilla">
+                        <i class="bi bi-save"></i> Guardar
+                    </button>
+                </div>
             </div>
             <div class="card-body">
                 <form id="frmPlantilla" class="row g-3">
@@ -297,7 +309,9 @@ document.addEventListener('DOMContentLoaded', async function () {
     const URL_OBTENER = {{ url_for('api_plantillas_importacion_obtener') | tojson }};
     const URL_GUARDAR = {{ url_for('api_plantillas_importacion_guardar') | tojson }};
     const URL_ELIMINAR = {{ url_for('api_plantillas_importacion_eliminar') | tojson }};
+    const URL_REPLICAR = {{ url_for('api_plantillas_importacion_replicar') | tojson }};
     const URL_CONCEPTOS = {{ url_for('api_plantillas_importacion_conceptos') | tojson }};
+    const MOSTRAR_REPLICAR = {{ 'true' if mostrar_replicar_plantilla else 'false' }};
 
     async function hmConfirmar(opciones) {
         if (window.HmUi && typeof HmUi.confirmar === 'function') {
@@ -369,6 +383,18 @@ document.addEventListener('DOMContentLoaded', async function () {
     function mostrarPanelEdicion(visible) {
         placeholder.classList.toggle('d-none', visible);
         panelEdicion.classList.toggle('d-none', !visible);
+        actualizarBotonReplicar();
+    }
+
+    function actualizarBotonReplicar() {
+        if (!MOSTRAR_REPLICAR) return;
+        const modo = String(document.getElementById('hidModo').value || '').trim().toUpperCase();
+        const id = String(document.getElementById('hidImportConcept').value || '').trim();
+        const habilitado = Boolean(plantillaSeleccionada && modo === 'U' && id);
+        ['btnReplicarPlantilla', 'btnReplicarPlantillaPanel'].forEach((btnId) => {
+            const btn = document.getElementById(btnId);
+            if (btn) btn.disabled = !habilitado;
+        });
     }
 
     function ocultarMensajeGuardado() {
@@ -468,6 +494,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         detalleCache = [];
         lineaSeleccionada = null;
         renderDetalle();
+        actualizarBotonReplicar();
     }
 
     function cargarFormulario(data) {
@@ -483,6 +510,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         }));
         lineaSeleccionada = null;
         renderDetalle();
+        actualizarBotonReplicar();
     }
 
     function resaltarPlantilla(importconcept) {
@@ -670,6 +698,42 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
     }
 
+    async function replicarPlantilla() {
+        const cia = cboCia.value.trim();
+        const importconcept = String(plantillaSeleccionada || document.getElementById('hidImportConcept').value || '').trim();
+        const name = document.getElementById('txtNombrePlantilla').value.trim()
+            || (plantillasCache.find((p) => String(p.importconcept || '').trim() === importconcept) || {}).name
+            || importconcept;
+        if (!cia) {
+            alert('Seleccione una compañía.');
+            return;
+        }
+        if (!importconcept) {
+            alert('Seleccione una plantilla.');
+            return;
+        }
+
+        const ok = await hmConfirmar({
+            titulo: 'Replicar plantilla',
+            mensaje: `¿Desea replicar toda la plantilla "${name}" y su detalle en las demás empresas?`,
+            textoOk: 'Sí, replicar',
+        });
+        if (!ok) return;
+
+        const data = await leerJson(await fetch(URL_REPLICAR, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ cia, importconcept }),
+        }));
+
+        const mensaje = data.mensaje || 'Plantilla replicada.';
+        if (window.HmUi && typeof HmUi.exito === 'function' && data.ok !== false) {
+            HmUi.exito(mensaje);
+        } else {
+            alert(mensaje);
+        }
+    }
+
     document.getElementById('frmFiltrosPlantillas').addEventListener('submit', function (e) {
         e.preventDefault();
         plantillaSeleccionada = null;
@@ -692,6 +756,16 @@ document.addEventListener('DOMContentLoaded', async function () {
     document.getElementById('btnGuardarPlantilla').addEventListener('click', function () {
         guardarPlantilla().catch((e) => alert(e.message || 'No se pudo guardar.'));
     });
+
+    if (MOSTRAR_REPLICAR) {
+        ['btnReplicarPlantilla', 'btnReplicarPlantillaPanel'].forEach((btnId) => {
+            const btn = document.getElementById(btnId);
+            if (!btn) return;
+            btn.addEventListener('click', function () {
+                replicarPlantilla().catch((e) => alert(e.message || 'No se pudo replicar.'));
+            });
+        });
+    }
 
     document.getElementById('btnAgregarLinea').addEventListener('click', function () {
         detalleCache.push({ concept: '', description: '' });

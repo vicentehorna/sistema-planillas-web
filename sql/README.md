@@ -71,6 +71,7 @@ Scripts SQL versionados del proyecto. Ejecutar en SQL Server con permisos sobre 
 | `sp_pr_listarimportconcept_web.sql` | Listado plantillas importación → POST `/api/plantillas-importacion/listado` |
 | `sp_pr_obtenerimportconcept_web.sql` | Detalle plantilla importación → POST `/api/plantillas-importacion/obtener` |
 | `sp_pr_guardarimportconcept_web.sql` | Alta/edición plantilla importación → POST `/api/plantillas-importacion/guardar` |
+| `sp_pr_replicarimportconcept_web.sql` | Réplica plantilla importación a otras empresas (hm_aci) → POST `/api/plantillas-importacion/replicar` |
 | `sp_pr_validar_pre_calculo_web.sql` | Validaciones previas al cálculo (duplicidad de conceptos FIN_DE_MES) → POST `/api/procesar-planilla/validar-pre-calculo` |
 | `sp_pr_validar_calculo_web.sql` | Validaciones post-cálculo → POST `/api/procesar-planilla/validar-calculo` |
 | `sp_pr_selectorbancos_web.sql` | Bancos |

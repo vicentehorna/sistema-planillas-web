@@ -11954,10 +11954,22 @@ def usuarios_empresa_page():
     return render_template('maestro_usuarios_empresa.html')
 
 
+def _plantillas_importacion_permite_replicar():
+    """Réplica de plantillas entre empresas: habilitada primero en hm_aci."""
+    try:
+        from database import get_active_database
+        return str(get_active_database() or '').strip().lower() == 'hm_aci'
+    except Exception:
+        return False
+
+
 @app.route('/carga-masiva/plantillas-importacion')
 @login_required
 def plantillas_importacion_page():
-    return render_template('carga_masiva_plantillas.html')
+    return render_template(
+        'carga_masiva_plantillas.html',
+        mostrar_replicar_plantilla=_plantillas_importacion_permite_replicar(),
+    )
 
 
 # Importación de conceptos: selector Frecuencia (Temporal/Permanente) habilitado en todas las BD.
@@ -12182,6 +12194,59 @@ def api_plantillas_importacion_guardar():
             except Exception:
                 pass
         return jsonify({"error": str(e)}), 500
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+@app.route('/api/plantillas-importacion/replicar', methods=['POST'])
+@login_required
+def api_plantillas_importacion_replicar():
+    """sp_pr_replicarimportconcept_web: copia plantilla y detalle a las demás empresas."""
+    if not _plantillas_importacion_permite_replicar():
+        return jsonify({"error": "La réplica de plantillas está disponible en hm_aci."}), 403
+
+    body = request.get_json(silent=True) or {}
+    cia = str(body.get('cia') or body.get('company') or '').strip()
+    importconcept = str(body.get('importconcept') or '').strip()
+    if not cia:
+        return jsonify({"error": "Seleccione una compañía."}), 400
+    if not importconcept:
+        return jsonify({"error": "Seleccione una plantilla."}), 400
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "EXEC sp_pr_replicarimportconcept_web @company=?, @importconcept=?, @xlastuser=?",
+            (cia, importconcept, _xlastuser_id()),
+        )
+        rows = _dicts_first_nonempty_resultset(cursor)
+        conn.commit()
+        row = rows[0] if rows else {}
+        cias_error = int(row.get('cias_error') or 0)
+        return jsonify({
+            "ok": cias_error == 0,
+            "company_origen": _jsonable_value(row.get('company_origen')) or cia,
+            "importconcept": _jsonable_value(row.get('importconcept')) or importconcept,
+            "name": _jsonable_value(row.get('name')),
+            "cias_ok": _jsonable_value(row.get('cias_ok')),
+            "cias_error": cias_error,
+            "detalle_error": _jsonable_value(row.get('detalle_error')),
+            "mensaje": _jsonable_value(row.get('mensaje')) or 'Réplica de plantilla finalizada.',
+        })
+    except Exception as e:
+        logging.exception("api_plantillas_importacion_replicar")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return jsonify({"error": _sp_error_message(e)}), 500
     finally:
         if conn:
             try:

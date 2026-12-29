@@ -1843,6 +1843,9 @@ def _pie_retiro_cts(cert, incluir_telefono=True):
         return []
     cert = cert or {}
     address = str(cert.get('company_address') or '').strip()
+    # hm_quimica: el pie del certificado de retiro CTS no muestra la dirección.
+    if _es_cliente_quimica():
+        address = ''
     phone = str(cert.get('company_telephone') or '').strip()
     email = str(cert.get('company_email') or '').strip()
     web = str(cert.get('company_web') or '').strip()

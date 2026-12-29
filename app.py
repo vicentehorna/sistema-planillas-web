@@ -7417,7 +7417,13 @@ def generar_pdf_certificado_quinta(params):
     if not cert:
         raise ValueError('No se encontraron datos para el certificado de quinta.')
 
-    logo_src, firma_src = _boleta_logo_firma_src(cia)
+    logo_src, firma_full = _boleta_logo_firma_src(cia)
+    sin_firma = _truthy_param(
+        params.get('sin_firma')
+        if params.get('sin_firma') is not None
+        else params.get('sinfirma')
+    )
+    firma_src = '' if sin_firma else firma_full
 
     try:
         cert['importe_remuneracion_bruta_total'] = (
@@ -33134,6 +33140,9 @@ def procesar_certificados_quinta_masivo():
     fecha_emision = str(body.get('fecha_emision') or '').strip()
     modo = str(body.get('modo') or '').strip().lower()
     seleccionados = body.get('trabajadores') or []
+    sin_firma = _truthy_param(
+        body.get('sin_firma') if body.get('sin_firma') is not None else body.get('sinfirma')
+    )
     if modo not in ('zip', 'mail'):
         return jsonify({'error': 'Modo inválido. Use zip o mail.'}), 400
     if modo == 'mail':
@@ -33166,6 +33175,7 @@ def procesar_certificados_quinta_masivo():
                         'payroll_type': payroll_type,
                         'anio': anio,
                         'fecha_emision': fecha_emision,
+                        'sin_firma': '1' if sin_firma else '0',
                     }
                 )
                 zf.writestr(_certificado_quinta_pdf_filename(pid, anio), pdf_data.getvalue())
@@ -33197,6 +33207,11 @@ def descargar_zip_certificados_quinta():
     company_name = (request.args.get('company_name') or '').strip()
     trabajadores_raw = (request.args.get('trabajadores') or '').strip()
     seleccionados = [x.strip() for x in trabajadores_raw.split(',') if x.strip()]
+    sin_firma = _truthy_param(
+        request.args.get('sin_firma')
+        if request.args.get('sin_firma') is not None
+        else request.args.get('sinfirma')
+    )
 
     if not (cia and payroll_type and anio):
         flash('Faltan filtros para generar el ZIP de certificados de quinta.', 'warning')
@@ -33230,6 +33245,7 @@ def descargar_zip_certificados_quinta():
                     'anio': anio,
                     'person': person_id,
                     'fecha_emision': fecha_emision,
+                    'sin_firma': '1' if sin_firma else '0',
                 }
                 pdf_io = generar_pdf_certificado_quinta(params)
                 nombre_pdf = _certificado_quinta_pdf_filename(person_id, anio)
@@ -33261,6 +33277,9 @@ def enviar_certificados_quinta_masivo():
     anio = str(data.get('anio') or data.get('year') or '').strip()
     fecha_emision = str(data.get('fecha_emision') or '').strip()
     seleccionados = data.get('empleados', data.get('trabajadores', []))
+    sin_firma = _truthy_param(
+        data.get('sin_firma') if data.get('sin_firma') is not None else data.get('sinfirma')
+    )
 
     if not isinstance(seleccionados, list) or not seleccionados:
         return jsonify({'error': 'Debe enviar una lista de empleados.'}), 400
@@ -33306,6 +33325,7 @@ def enviar_certificados_quinta_masivo():
                         'anio': anio,
                         'person': emp_code,
                         'fecha_emision': fecha_emision,
+                        'sin_firma': '1' if sin_firma else '0',
                     }
                 )
                 exito, msg = enviar_correo_certificado_quinta(

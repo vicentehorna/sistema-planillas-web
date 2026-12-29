@@ -123,9 +123,13 @@
                 <input type="text" id="txtBuscarTrabajador" class="form-control form-control-sm" placeholder="Apellido o código..." autocomplete="off" spellcheck="false">
             </div>
             <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2 border-top pt-3 mt-2">
-                <div class="d-flex gap-2">
+                <div class="d-flex gap-2 align-items-center flex-wrap">
                     <button type="submit" class="btn btn-primary btn-sm px-4" id="btnConsultarCertificados"><i class="bi bi-search"></i> Consultar</button>
                     <button type="button" class="btn btn-success btn-sm px-4" id="btnDescargarTodoZip"><i class="bi bi-file-earmark-zip"></i> Descargar Todo en ZIP</button>
+                    <div class="form-check ms-1 mb-0">
+                        <input class="form-check-input" type="checkbox" id="chkSinFirma" value="1">
+                        <label class="form-check-label small fw-bold text-muted" for="chkSinFirma">Sin Firma</label>
+                    </div>
                 </div>
                 <div class="d-flex justify-content-end align-items-center gap-3">
                     <div class="form-check form-check-inline m-0">
@@ -235,8 +239,13 @@ document.addEventListener('DOMContentLoaded', async function () {
     const cboAnio = document.getElementById('cboAnio');
     const txtFechaEmision = document.getElementById('txtFechaEmision');
     const txtBuscarTrabajador = document.getElementById('txtBuscarTrabajador');
+    const chkSinFirma = document.getElementById('chkSinFirma');
     const modalDetalleCalculoEl = document.getElementById('modalDetalleCalculoQuinta');
     const modalDetalleCalculo = modalDetalleCalculoEl ? new bootstrap.Modal(modalDetalleCalculoEl) : null;
+
+    function flagSinFirma() {
+        return !!(chkSinFirma && chkSinFirma.checked);
+    }
 
     let certificadosCache = [];
     let filtrosListaActuales = null;
@@ -665,7 +674,8 @@ document.addEventListener('DOMContentLoaded', async function () {
             cia: data.cia || cboCia.value.trim(),
             payroll_type: data.payroll_type || cboPt.value.trim(),
             anio: data.anio || cboAnio.value.trim(),
-            fecha_emision: txtFechaEmision?.value || ''
+            fecha_emision: txtFechaEmision?.value || '',
+            sin_firma: flagSinFirma() ? '1' : '0'
         }).toString();
         window.open(`${URL_PREVIEW}?${params}`, '_blank');
     }
@@ -683,7 +693,8 @@ document.addEventListener('DOMContentLoaded', async function () {
             company_name: (cboCia.options[cboCia.selectedIndex]?.textContent || '').trim(),
             payroll_type: cboPt.value.trim(),
             anio: cboAnio.value.trim(),
-            fecha_emision: txtFechaEmision?.value || ''
+            fecha_emision: txtFechaEmision?.value || '',
+            sin_firma: flagSinFirma() ? '1' : '0'
         };
         const btn = document.getElementById('btnEjecutarCertificados');
         const prev = btn.innerHTML;
@@ -742,7 +753,8 @@ document.addEventListener('DOMContentLoaded', async function () {
                     cia: filtros.cia,
                     payroll_type: filtros.payroll_type,
                     anio: filtros.anio,
-                    fecha_emision: filtros.fecha_emision
+                    fecha_emision: filtros.fecha_emision,
+                    sin_firma: filtros.sin_firma || '0'
                 })
             });
             if (!resEnv.ok) {
@@ -867,7 +879,8 @@ document.addEventListener('DOMContentLoaded', async function () {
             payroll_type: pt,
             anio: anio,
             fecha_emision: txtFechaEmision?.value || '',
-            company_name: (cboCia.options[cboCia.selectedIndex]?.textContent || '').trim()
+            company_name: (cboCia.options[cboCia.selectedIndex]?.textContent || '').trim(),
+            sin_firma: flagSinFirma() ? '1' : '0'
         });
         if (seleccionados.length) {
             qs.set('trabajadores', seleccionados.join(','));

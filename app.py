@@ -29041,32 +29041,68 @@ def api_pago_haberes_pago_unidad_generar_zip():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
+        _set_cursor_timeout_report(cursor)
         archivos = []
         omitidas = []
         nombres_unidad = _pago_unidad_nombres(cursor, por_unidad.keys())
         nombres_usados = {}
 
-        for unidad, persons in sorted(por_unidad.items(), key=lambda x: x[0]):
-            if not persons:
-                omitidas.append({"unidad": unidad, "motivo": "sin trabajadores"})
-                continue
-            _telecredito_cargar_personas_temp(cursor, persons)
+        persons_all = []
+        for persons in por_unidad.values():
+            for person in persons:
+                if person not in persons_all:
+                    persons_all.append(person)
+        _telecredito_cargar_personas_temp(cursor, persons_all)
+
+        cursor.execute(
+            "SELECT OBJECT_ID(N'dbo.sp_pr_generar_pago_unidad_masivo_web', N'P')"
+        )
+        usa_masivo = bool((cursor.fetchone() or [None])[0])
+        lineas_por_unidad = {unidad: [] for unidad in por_unidad}
+
+        if usa_masivo:
             cursor.execute(
-                "EXEC sp_pr_generar_pago_unidad_web "
-                "@par_replicationunit=?, @payroll_desc=?, @proceso_desc=?, "
-                "@par_period=?, @par_concept=?, @par_currency=?, @par_paydate=?, "
-                "@todos_bancos=?, @par_referencia=?",
+                "EXEC sp_pr_generar_pago_unidad_masivo_web "
+                "@payroll_desc=?, @proceso_desc=?, @par_period=?, @par_concept=?, "
+                "@par_currency=?, @par_paydate=?, @todos_bancos=?, @par_referencia=?",
                 (
-                    unidad, payroll_desc, proceso_desc, period, concept,
+                    payroll_desc, proceso_desc, period, concept,
                     currency, paydate, todos_bancos, referencia or None,
                 ),
             )
             rows = _dicts_first_nonempty_resultset(cursor)
-            lineas = []
             for r in rows:
+                unidad = str(r.get('replicationunit') or '').strip()
                 txt = str(r.get('linea_txt') or '').rstrip('\r\n')
-                if txt:
-                    lineas.append(txt)
+                if unidad in lineas_por_unidad and txt:
+                    lineas_por_unidad[unidad].append(txt)
+        else:
+            for unidad, persons in sorted(por_unidad.items(), key=lambda x: x[0]):
+                if not persons:
+                    continue
+                _telecredito_cargar_personas_temp(cursor, persons)
+                cursor.execute(
+                    "EXEC sp_pr_generar_pago_unidad_web "
+                    "@par_replicationunit=?, @payroll_desc=?, @proceso_desc=?, "
+                    "@par_period=?, @par_concept=?, @par_currency=?, @par_paydate=?, "
+                    "@todos_bancos=?, @par_referencia=?",
+                    (
+                        unidad, payroll_desc, proceso_desc, period, concept,
+                        currency, paydate, todos_bancos, referencia or None,
+                    ),
+                )
+                rows = _dicts_first_nonempty_resultset(cursor)
+                for r in rows:
+                    txt = str(r.get('linea_txt') or '').rstrip('\r\n')
+                    if txt:
+                        lineas_por_unidad[unidad].append(txt)
+
+        for unidad in sorted(por_unidad.keys()):
+            persons = por_unidad.get(unidad) or []
+            if not persons:
+                omitidas.append({"unidad": unidad, "motivo": "sin trabajadores"})
+                continue
+            lineas = list(lineas_por_unidad.get(unidad) or [])
             if len(lineas) < 2:
                 omitidas.append({"unidad": unidad, "motivo": "sin líneas de detalle"})
                 continue

@@ -498,7 +498,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
             if (!res.ok || ctype.includes('application/json')) {
                 const data = await res.json().catch(() => ({}));
-                alert(data.error || 'No se pudo generar el ZIP.');
+                alert(data.error || `No se pudo generar el ZIP (HTTP ${res.status}).`);
                 return;
             }
             const blob = await res.blob();
